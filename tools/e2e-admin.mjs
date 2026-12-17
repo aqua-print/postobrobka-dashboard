@@ -331,21 +331,58 @@ await step('логотип → «Огляд» з поточним місяцем
 
 await step('демо-дані: жовта стрічка на обох вкладках, у застосунку працівника їх немає', async () => {
   const seeded = await (await fetch(BASE + '/__dev/demo?on=1')).json();
-  assert(seeded.Orders === 25, 'додано: ' + JSON.stringify(seeded));
+  assert(seeded.Orders === 36 && seeded.live === 11, 'додано: ' + JSON.stringify(seeded));
   await goto('');
   await waitFor(`!document.getElementById('dash-view').hidden && !document.getElementById('demo-banner').hidden`, 'стрічка на огляді');
   assert((await text('#demo-banner')).indexOf('Постобробка → Видалити демо-дані') >= 0, 'текст стрічки');
   await ev(`window.__P = true`).catch(() => {});
   await waitFor(`document.querySelectorAll('button.orow').length >= 20 && !document.getElementById('main').classList.contains('is-loading')`, 'демо на огляді');
-  await shot('overview-demo', 1440, 1700);
+  // «Зараз у роботі»: the live demo orders with every kind of count
+  await waitFor(`document.querySelectorAll('#now-rows .nrow').length >= 6`, 'живі демо в «Зараз у роботі»');
+  if (await ev(`!!document.querySelector('#now-more:not([hidden])')`)) { await click('#now-more'); await waitFor(`document.querySelectorAll('#now-rows .nrow').length > 10`, 'усі рядки'); }
+  const now = await ev(`[].map.call(document.querySelectorAll('#now-rows .nrow'), function(r){return r.querySelector('.nrow__num').textContent + ' ' + r.querySelector('.nrow__state').textContent})`);
+  const has = (num, s) => now.some((x) => x.indexOf(num + ' ') === 0 && x.indexOf(s) >= 0);
+  assert(has('Д926', '35/120 шт (29%)') && has('Д927', '25/25 шт (100%)') && has('Д929', 'на паузі') && has('Д929', '20/50 шт') &&
+    has('Д930', 'Чекаємо матеріал') && has('Д932', '0/30 шт'), 'рядки: ' + now.join(' | '));
+  assert(!now.some((x) => x.indexOf('Д930 ') === 0 && x.indexOf('шт') >= 0), 'без кількості — без штук');
+  await shot('overview-demo', 1440, 2300);
+  await click('#btn-theme');
+  await waitFor(`document.documentElement.getAttribute('data-theme') === 'dark'`, 'темна тема');
+  await shot('overview-demo-dark', 1440, 2300);
+  await shot('overview-demo-phone', 390, 1800);
+  // Admin → Orders: a demo order is shown with its count and history, but cannot be changed
+  await ev(`location.hash = '#admin/orders'; true`);
+  await waitFor(`${amain('[data-form=find]')}`, 'пошук');
+  await setVal('[data-form=find] [name=q]', 'Д926');
+  await submit('[data-form=find]');
+  await waitFor(`${amain('.oqty__title')}`, 'кількість демо');
+  assert((await text('#a-main .oqty__title')) === 'Кількість: 35/120 шт · 29%', await text('#a-main .oqty__title'));
+  assert((await ev(`document.querySelectorAll('#a-main .oqty__row').length`)) === 3, 'три відмітки');
+  await ev(`document.querySelector('#a-main .oqty__hist').open = true; true`);
+  await shot('admin-demo-order-dark');
+  await click('#btn-theme');
+  await click('[data-act=qty-fix]');
+  await setVal('[data-form=qty] [name=done]', '36');
+  await setVal('[data-form=qty] [name=reason]', 'е2е: спроба змінити демо');
+  await submit('[data-form=qty]');
+  await waitFor(`((document.querySelector('[data-form=qty] [data-err]:not([hidden])')||document.getElementById('a-flash')||{}).textContent||'').indexOf('демо-замовлення')>=0`, 'демо змінити не можна');
+  await shot('admin-demo-order');
+  await setVal('[data-form=find] [name=q]', 'Д935');
+  await submit('[data-form=find]');
+  await waitFor(`${amain('.oqty__title')} && ${amain('.oqty__title')}.textContent.indexOf('60/60')>=0`, 'змінена загальна кількість');
+  await ev(`document.querySelector('#a-main .oqty__hist').open = true; true`);
+  await shot('admin-demo-order-total');
+  await ev(`location.hash = ''; true`);
+  await goto('');
+  await waitFor(`!document.getElementById('dash-view').hidden && !document.getElementById('demo-banner').hidden`, 'огляд знову');
   await ev(`location.hash = '#admin/lists'; true`);
   await waitFor(`${adminView} && !document.getElementById('demo-banner').hidden && document.getElementById('demo-banner').offsetHeight > 0`, 'стрічка в налаштуваннях');
   await waitFor(`(document.querySelector('#a-sec-custom') || {textContent: ''}).textContent.indexOf('Пакування') >= 0`, '«Вписані вручну» з демо');
   await shot('admin-demo-lists');
   const board = (await api({ action: 'getBoard', token: await tokenOf('ivan') })).data;
-  assert(!/Д9[0-2]\d/.test(JSON.stringify(board)), 'getBoard без демо');
+  assert(!/Д9[0-3]\d/.test(JSON.stringify(board)), 'getBoard без демо');
   const cleared = await (await fetch(BASE + '/__dev/demo?on=0')).json();
-  assert(cleared.Orders === 25, 'видалено: ' + JSON.stringify(cleared));
+  assert(cleared.Orders === 36 && cleared.Progress === seeded.Progress && cleared.Pauses === seeded.Pauses, 'видалено: ' + JSON.stringify(cleared));
   await ev(`location.hash = ''; true`);
   await goto('');
   await waitFor(`!document.getElementById('dash-view').hidden && document.querySelectorAll('button.orow').length`, 'огляд');
