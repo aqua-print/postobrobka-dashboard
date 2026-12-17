@@ -331,7 +331,7 @@ await step('логотип → «Огляд» з поточним місяцем
 
 await step('демо-дані: жовта стрічка на обох вкладках, у застосунку працівника їх немає', async () => {
   const seeded = await (await fetch(BASE + '/__dev/demo?on=1')).json();
-  assert(seeded.Orders === 36 && seeded.live === 11, 'додано: ' + JSON.stringify(seeded));
+  assert(seeded.Orders === 39 && seeded.live === 14 && !seeded.skipped.length, 'додано: ' + JSON.stringify(seeded));
   await goto('');
   await waitFor(`!document.getElementById('dash-view').hidden && !document.getElementById('demo-banner').hidden`, 'стрічка на огляді');
   assert((await text('#demo-banner')).indexOf('Постобробка → Видалити демо-дані') >= 0, 'текст стрічки');
@@ -343,8 +343,9 @@ await step('демо-дані: жовта стрічка на обох вкла�
   const now = await ev(`[].map.call(document.querySelectorAll('#now-rows .nrow'), function(r){return r.querySelector('.nrow__num').textContent + ' ' + r.querySelector('.nrow__state').textContent})`);
   const has = (num, s) => now.some((x) => x.indexOf(num + ' ') === 0 && x.indexOf(s) >= 0);
   assert(has('Д926', '35/120 шт (29%)') && has('Д927', '25/25 шт (100%)') && has('Д929', 'на паузі') && has('Д929', '20/50 шт') &&
-    has('Д930', 'Чекаємо матеріал') && has('Д932', '0/30 шт'), 'рядки: ' + now.join(' | '));
-  assert(!now.some((x) => x.indexOf('Д930 ') === 0 && x.indexOf('шт') >= 0), 'без кількості — без штук');
+    has('Д930', 'Чекаємо матеріал') && has('Д932', '0/30 шт') && has('Д928', '38/40 шт (95%)') &&
+    has('Д939', '0/60 шт (0%)') && has('Д938', 'Демо-працівник') && has('Д938', 'в роботі'), 'рядки: ' + now.join(' | '));
+  assert(!now.some((x) => (x.indexOf('Д930 ') === 0 || x.indexOf('Д938 ') === 0) && x.indexOf('шт') >= 0), 'без кількості — без штук');
   await shot('overview-demo', 1440, 2300);
   await click('#btn-theme');
   await waitFor(`document.documentElement.getAttribute('data-theme') === 'dark'`, 'темна тема');
@@ -382,7 +383,7 @@ await step('демо-дані: жовта стрічка на обох вкла�
   const board = (await api({ action: 'getBoard', token: await tokenOf('ivan') })).data;
   assert(!/Д9[0-3]\d/.test(JSON.stringify(board)), 'getBoard без демо');
   const cleared = await (await fetch(BASE + '/__dev/demo?on=0')).json();
-  assert(cleared.Orders === 36 && cleared.Progress === seeded.Progress && cleared.Pauses === seeded.Pauses, 'видалено: ' + JSON.stringify(cleared));
+  assert(cleared.Orders === 39 && cleared.Progress === seeded.Progress && cleared.Pauses === seeded.Pauses, 'видалено: ' + JSON.stringify(cleared));
   await ev(`location.hash = ''; true`);
   await goto('');
   await waitFor(`!document.getElementById('dash-view').hidden && document.querySelectorAll('button.orow').length`, 'огляд');
