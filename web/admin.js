@@ -409,7 +409,7 @@
 
   // ---------- Orders ----------
   function ordersHtml() {
-    var h = '<section class="card" id="a-sec-orders"><h2 class="card__title">Замовлення</h2><p class="card__hint">Пошук за номером, перегляд і виправлення часу</p>' +
+    var h = '<section class="card" id="a-sec-orders"><h2 class="card__title">Замовлення</h2><p class="card__hint">Пошук за номером, перегляд і виправлення часу та кількості</p>' +
       '<form class="arow arow--tight" data-form="find" novalidate><input class="input input--sm" name="q" placeholder="Номер, напр. Д44" aria-label="Номер замовлення" value="' + esc(A.q || '') + '">' +
       '<button type="submit" class="btn btn--primary btn--sm">Знайти</button></form><p class="aerr" data-err hidden></p>';
     if (A.found && A.found.length > 1 && !A.order) {
@@ -455,7 +455,40 @@
       if (A.fixing && A.fixing.key === key) h += fixFormHtml(st, to);
       return h;
     }).join('');
-    return head + '<div class="osteps">' + (body || '<p class="amuted">Етапів немає.</p>') + '</div>';
+    return head + qtyHtml(v) + '<div class="osteps">' + (body || '<p class="amuted">Етапів немає.</p>') + '</div>';
+  }
+
+  /** Pieces of the order: X/Y with a bar, history of marks, «Виправити кількість» (reason → «Журнал змін»). */
+  function qtyHtml(v) {
+    var f = A.qtyFix;
+    var h = '<div class="oqty" id="a-qty">';
+    if (v.qty_total) {
+      var pc = Math.round(v.qty_done / v.qty_total * 100);
+      h += '<div class="oqty__head"><p class="oqty__title">Кількість: <b>' + v.qty_done + '/' + v.qty_total + ' шт</b> · ' + pc + '%</p>' +
+        (f ? '' : '<button type="button" class="ctl ctl--small" data-act="qty-fix">Виправити кількість</button>') + '</div>' +
+        '<div class="oqty__bar" role="progressbar" aria-label="Готово штук" aria-valuemin="0" aria-valuemax="' + v.qty_total + '" aria-valuenow="' + v.qty_done + '"><span style="width:' + pc + '%"></span></div>';
+    } else {
+      h += '<div class="oqty__head"><p class="amuted small">Кількість штук не задано.</p>' +
+        (f ? '' : '<button type="button" class="ctl ctl--small" data-act="qty-fix">Задати кількість</button>') + '</div>';
+    }
+    if (f) {
+      h += '<form class="fixform" data-form="qty" novalidate><p class="fixform__title">' + (v.qty_total ? 'Виправити кількість' : 'Задати кількість') + '</p>' +
+        '<div class="arow arow--top"><label class="field"><span class="field__label">Усього штук *</span><input class="input input--sm" name="total" inputmode="numeric" value="' + esc(f.total) + '"></label>' +
+        '<label class="field"><span class="field__label">Готово *</span><input class="input input--sm" name="done" inputmode="numeric" value="' + esc(f.done) + '"></label></div>' +
+        '<label class="field"><span class="field__label">Причина виправлення *</span><input class="input input--sm" name="reason" maxlength="300" value="' + esc(f.reason) + '" placeholder="напр. «двоє браковані, переробляємо»"></label>' +
+        '<p class="amuted small">Запишеться окремою відміткою в історії та в «Журнал змін»: хто, коли, що було і що стало.</p>' +
+        '<p class="aerr" data-err hidden></p><div class="aactions"><button type="button" class="ctl" data-act="cancel-qty">Скасувати</button>' +
+        '<button type="submit" class="btn btn--primary btn--sm">Зберегти</button></div></form>';
+    }
+    var hist = (v.progress || []).slice().reverse();
+    if (hist.length) {
+      h += '<details class="oqty__hist"><summary>Історія відміток · ' + hist.length + '</summary>' + hist.map(function (x) {
+        var what = x.delta ? (x.delta > 0 ? '+' : '−') + Math.abs(x.delta) : 'усього ' + x.qty_total;
+        return '<div class="oqty__row"><span class="amuted">' + stamp(x.at) + '</span><b class="' + (x.delta < 0 ? 'oqty__minus' : '') + '">' + what + '</b>' +
+          '<span>' + esc(x.worker || '') + (x.note ? ' · «' + esc(x.note) + '»' : '') + '</span><span class="amuted">' + x.total_after + '/' + x.qty_total + '</span></div>';
+      }).join('') + '</details>';
+    }
+    return h + '</div>';
   }
 
   function fixFormHtml(st, to) {
@@ -491,7 +524,7 @@
   function resetHtml() {
     var o = A.order.order;
     return '<section class="card areset"><div class="acard__head"><div><h2 class="card__title areset__title">Скинути замовлення</h2>' +
-      '<p class="card__hint">Видаляє всі етапи й паузи цього замовлення — для тестових проходів. Журнал не змінюється.</p></div>' +
+      '<p class="card__hint">Видаляє всі етапи, паузи й відмітки кількості цього замовлення — для тестових проходів. Журнал не змінюється.</p></div>' +
       (A.resetting ? '' : '<button type="button" class="btn btn--danger-outline btn--sm" data-act="reset">Скинути ' + esc(o.number) + '…</button>') + '</div>' +
       (A.resetting ? '<form class="arow arow--tight" data-form="reset" novalidate><input class="input input--sm" name="confirm" placeholder="Введіть ' + esc(o.number) + ' для підтвердження" aria-label="Номер для підтвердження">' +
         '<button type="submit" class="btn btn--danger btn--sm">Скинути назавжди</button><button type="button" class="ctl" data-act="cancel-reset">Скасувати</button></form><p class="aerr" data-err hidden></p>' : '') +
@@ -506,7 +539,7 @@
   }
 
   function loadOrder(key) {
-    return call('adminOrder', { order_key: key }).then(function (v) { A.order = v; A.fixing = null; A.resetting = false; render(); });
+    return call('adminOrder', { order_key: key }).then(function (v) { A.order = v; A.fixing = null; A.qtyFix = null; A.resetting = false; render(); });
   }
 
   // ---------- Events ----------
@@ -582,6 +615,14 @@
       return;
     }
     if (act === 'cancel-fix') { A.fixing = null; render(); return; }
+    if (act === 'qty-fix') {
+      A.qtyFix = { total: A.order.qty_total ? String(A.order.qty_total) : '', done: String(A.order.qty_done || 0), reason: '' };
+      render();
+      var qi = root.querySelector('[data-form=qty] [name=' + (A.order.qty_total ? 'done' : 'total') + ']');
+      if (qi) qi.focus();
+      return;
+    }
+    if (act === 'cancel-qty') { A.qtyFix = null; render(); return; }
     if (act === 'reset') { A.resetting = true; render(); var ri = root.querySelector('[data-form=reset] input'); if (ri) ri.focus(); return; }
     if (act === 'cancel-reset') { A.resetting = false; render(); return; }
   }
@@ -608,6 +649,7 @@
       if (then) then.hidden = !A.fixing.end.trim();
     }
     if (f.getAttribute('data-form') === 'journal' && !A.check) A.journalUrl = f.url.value;
+    if (f.getAttribute('data-form') === 'qty' && A.qtyFix) { A.qtyFix.total = f.total.value; A.qtyFix.done = f.done.value; A.qtyFix.reason = f.reason.value; }
   }
   function onChange(ev) {
     var f = ev.target.form;
@@ -723,6 +765,17 @@
       }, function (er) { if (!D.fatal(er)) cardErr(f, errText(er)); });
       return;
     }
+    if (kind === 'qty') {
+      var q = A.qtyFix, isInt = function (x) { return /^\d+$/.test(String(x).trim()); };
+      if (!isInt(q.total) || Number(q.total) < 1) { cardErr(f, 'Усього штук — ціле число більше 0.'); return; }
+      if (!isInt(q.done)) { cardErr(f, 'Готово — ціле число від 0.'); return; }
+      if (Number(q.done) > Number(q.total)) { cardErr(f, 'Готово не може бути більше, ніж усього.'); return; }
+      if (q.reason.trim().length < 3) { cardErr(f, 'Вкажіть причину виправлення.'); return; }
+      call('adminFixProgress', { order_key: A.order.order.order_key, qty_total: Number(q.total), qty_done: Number(q.done), reason: q.reason.trim() }, btn).then(function (v) {
+        A.order = v; A.qtyFix = null; render(); flash('Кількість виправлено, зміну записано в «Журнал змін».', 'ok');
+      }, function (er) { if (!D.fatal(er)) cardErr(f, errText(er)); });
+      return;
+    }
     if (kind === 'reset') {
       var o = A.order.order;
       call('adminResetOrder', { order_key: o.order_key, confirm: f.confirm.value.trim() }, btn).then(function (d) {
@@ -737,7 +790,7 @@
     open: open,
     /** After logout / another login: forget everything loaded. */
     reset: function () {
-      A.people = A.lists = A.journals = A.settings = A.audit = A.order = A.found = A.form = A.pass = A.check = A.fixing = A.renaming = null;
+      A.people = A.lists = A.journals = A.settings = A.audit = A.order = A.found = A.form = A.pass = A.check = A.fixing = A.renaming = A.qtyFix = null;
       A.page = ''; A.section = ''; A.q = ''; A.resetting = false; A.seq++;
       root.innerHTML = '';
     }

@@ -375,6 +375,35 @@ await step('телефон 390 px: без прокрутки сторінки в
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
 });
 
+await step('штуки: у «Зараз у роботі» «X/Y шт (Z%)» зі смужкою; у «Час по замовленнях» відмітки між етапами', async () => {
+  const api = (body) => fetch(BASE + '/api', { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
+  const it = (await api({ action: 'login', login: 'ivan', password: 'dev-pass-123', with_board: false })).data.token;
+  let b = (await api({ action: 'getBoard', token: it })).data;
+  const a = b.active;
+  assert(a, 'в Івана є активне замовлення');
+  const e = () => ({ state: b.active.state, stage_id: b.active.stage.stage_id });
+  b = (await api({ action: 'progress', token: it, order_key: a.order_key, delta: 4, qty_total: 10, expected: e(), client_action_id: 'd-q1-' + Date.now() })).data;
+  await goto('');
+  await waitFor(`!document.getElementById('dash-view').hidden && ${idle} && document.querySelector('#now-rows .nqty')`, 'штуки в блоці');
+  const row = await ev(`(function(){var r=[].filter.call(document.querySelectorAll('#now-rows .nrow'), function(x){return x.querySelector('.nrow__num').textContent===${JSON.stringify(a.number)}})[0];
+    return {st:r.querySelector('.nrow__state').textContent, bar:!!r.querySelector('.nbar[role=progressbar]'), w:r.querySelector('.nbar > span').style.width};})()`);
+  assert(row.st.indexOf('в роботі') === 0 && row.st.indexOf('4/10 шт (40%)') > 0 && row.bar && row.w === '40%', 'рядок: ' + JSON.stringify(row));
+  await shot('08-now-qty', 1440, 900);
+  // +6 and finish: the order history shows the marks between the stages, in time order
+  b = (await api({ action: 'progress', token: it, order_key: a.order_key, delta: 6, note: 'решта', expected: e(), client_action_id: 'd-q2-' + Date.now() })).data;
+  b = (await api({ action: 'finish', token: it, order_key: a.order_key, expected: e(), client_action_id: 'd-q3-' + Date.now() })).data;
+  await goto('');
+  await waitFor(`!document.getElementById('dash-view').hidden && ${idle} && document.querySelectorAll('button.orow').length`, 'огляд');
+  await ev(`[].filter.call(document.querySelectorAll('button.orow'), function(x){return x.querySelector('.c-no').textContent===${JSON.stringify(a.number)}})[0].click(); true`);
+  await waitFor(`document.querySelector('.odetail:not([hidden]) .step--qty')`, 'відмітки в історії');
+  const steps = await ev(`[].map.call(document.querySelectorAll('.odetail:not([hidden]) .step'), function(s){return (s.classList.contains('step--qty')?'Q:':'S:') + s.querySelector('.step__name').textContent})`);
+  const q = steps.filter((s) => s.startsWith('Q:'));
+  assert(q.join('|') === 'Q:Готово +4 → 4/10 шт|Q:Готово +6 → 10/10 шт', 'відмітки: ' + steps.join(' | '));
+  assert(steps[steps.length - 1].startsWith('Q:') || steps.indexOf(q[0]) > 0, 'між етапами: ' + steps.join(' | '));
+  assert((await ev(`document.querySelectorAll('.odetail:not([hidden]) .strip__seg').length`)) === steps.length - q.length, 'у смужці часу лише етапи й паузи');
+  await shot('09-order-qty', 1440, 1300);
+});
+
 await step('сесія закінчилась → форма входу', async () => {
   await ev(`localStorage.setItem('postobrobka_dash_token','nonsense'); true`);
   await goto('');

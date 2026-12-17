@@ -352,6 +352,43 @@ await step('демо-дані: жовта стрічка на обох вкла�
   await waitFor(`document.getElementById('demo-banner').hidden`, 'стрічки немає після видалення');
 });
 
+await step('замовлення: кількість штук — видно X/Y та історію, виправлення з причиною → історія і журнал змін', async () => {
+  await fetch(BASE + '/__dev/reset?key=' + encodeURIComponent(KEY));
+  const ot = await tokenOf('olena');
+  let b = await api({ action: 'start', token: ot, order_key: KEY, stage_type: 'Поклейка плівки', client_action_id: 'e2e-q-' + Date.now() });
+  assert(b.ok, 'старт: ' + JSON.stringify(b));
+  b = await api({ action: 'progress', token: ot, order_key: KEY, delta: 6, qty_total: 10, note: 'перші шість', expected: { state: 'in_progress', stage_id: b.data.active.stage.stage_id }, client_action_id: 'e2e-q1-' + Date.now() });
+  assert(b.ok && b.data.active.qty_done === 6, 'відмітка: ' + JSON.stringify(b).slice(0, 200));
+  await ev(`location.hash = '#admin/orders'; true`);
+  await waitFor(`${amain('[data-form=find]')}`, 'пошук');
+  await setVal('[data-form=find] [name=q]', 'Д31');
+  await submit('[data-form=find]');
+  await waitFor(`${amain('.oqty__title')}`, 'кількість');
+  assert((await text('#a-main .oqty__title')) === 'Кількість: 6/10 шт · 60%', await text('#a-main .oqty__title'));
+  assert((await text('#a-main .oqty__hist')).indexOf('перші шість') >= 0 && (await text('#a-main .oqty__hist')).indexOf('Олена') >= 0, 'історія');
+  await click('[data-act=qty-fix]');
+  await setVal('[data-form=qty] [name=done]', '11');
+  await setVal('[data-form=qty] [name=reason]', 'е2е');
+  await submit('[data-form=qty]');
+  await waitFor(`document.querySelector('[data-form=qty] [data-err]:not([hidden])')`, 'готово > усього — помилка');
+  await setVal('[data-form=qty] [name=done]', '5');
+  await setVal('[data-form=qty] [name=reason]', '');
+  await submit('[data-form=qty]');
+  await waitFor(`(document.querySelector('[data-form=qty] [data-err]:not([hidden])')||{}).textContent === 'Вкажіть причину виправлення.'`, 'без причини — помилка');
+  await setVal('[data-form=qty] [name=reason]', 'е2е: одна бракована');
+  await shot('admin-order-qty-fix');
+  await submit('[data-form=qty]');
+  await waitFor(`!${amain('[data-form=qty]')} && document.getElementById('a-flash').textContent.indexOf('Кількість виправлено')>=0`, 'збережено');
+  assert((await text('#a-main .oqty__title')) === 'Кількість: 5/10 шт · 50%', await text('#a-main .oqty__title'));
+  assert((await text('#a-main .oqty__row')).indexOf('−1') >= 0 && (await text('#a-main .oqty__row')).indexOf('Виправлення: е2е: одна бракована') >= 0, 'історія: ' + await text('#a-main .oqty__row'));
+  const tok = await ev(`localStorage.getItem('postobrobka_dash_token')`);
+  const au = await api({ action: 'adminAudit', token: tok });
+  const row = (au.data.rows || []).filter((r) => r.action === 'Виправлено кількість')[0];
+  assert(row && row.before === '6/10 шт' && row.after === '5/10 шт' && row.reason === 'е2е: одна бракована', 'журнал змін: ' + JSON.stringify(row || au.data).slice(0, 300));
+  await shot('admin-order-qty');
+  await fetch(BASE + '/__dev/reset?key=' + encodeURIComponent(KEY));
+});
+
 await step('без помилок JavaScript у консолі', async () => {
   const real = errors.filter((e) => !/Failed to load resource|ERR_|fonts\.g/.test(e));
   assert(!real.length, real.join('\n   '));

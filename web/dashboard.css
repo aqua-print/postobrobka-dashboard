@@ -240,6 +240,15 @@ button.orow[aria-expanded="true"] .c-chev svg { transform: rotate(90deg); }
   .nrow__due::before { content: attr(data-label) ' '; color: var(--muted); font-size: 12px; }
 }
 
+/* Pieces: «X/Y шт» in «Зараз у роботі» and marks in the order history */
+.nqty { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.nbar { display: block; height: 5px; margin-top: 5px; max-width: 220px; border-radius: 999px; background: var(--primary-soft); overflow: hidden; }
+.nbar > span { display: block; height: 100%; background: var(--primary); }
+.nbar--wait { background: var(--wait-soft); }
+.nbar--wait > span { background: var(--wait); }
+.step--qty .step__mark { background: var(--primary-soft); color: var(--primary); }
+.step--qty .step__dur { color: var(--muted); font-weight: 500; }
+
 /* ---------- Narrow screens ---------- */
 @media (max-width: 1000px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -348,6 +348,12 @@
       } else {
         st = '<span class="nstate">не почато</span>';
       }
+      if (o.qty_total) {
+        var pc = Math.round(o.qty_done / o.qty_total * 100);
+        st += ' · <span class="nqty">' + o.qty_done + '/' + o.qty_total + ' шт' + (o.state === 'in_progress' ? ' (' + pc + '%)' : '') + '</span>' +
+          '<span class="nbar' + (o.state === 'paused' ? ' nbar--wait' : '') + '" role="progressbar" aria-label="Готово штук" aria-valuemin="0" aria-valuemax="' + o.qty_total +
+          '" aria-valuenow="' + o.qty_done + '"><span style="width:' + pc + '%"></span></span>';
+      }
       return '<div class="nrow" role="row" data-key="' + esc(o.order_key) + '">' +
         '<span role="cell" class="nrow__num">' + esc(o.number) + '</span>' +
         '<span role="cell" class="nrow__client">' + esc(o.client) + '</span>' +
@@ -504,11 +510,21 @@
   function detailHtml(o) {
     var tl = o.timeline || [];
     var total = tl.reduce(function (s, x) { return s + x.sec; }, 0) || 1;
-    var strip = '<div class="strip" aria-hidden="true">' + tl.map(function (x) {
+    var strip = '<div class="strip" aria-hidden="true">' + tl.filter(function (x) { return x.kind !== 'progress'; }).map(function (x) {
       return '<span class="strip__seg' + (x.kind === 'pause' ? ' strip__seg--pause' : '') + '" style="flex:' + Math.max(x.sec, total / 400) + ' 1 0" title="' +
         esc((x.kind === 'pause' ? 'Пауза: ' : x.seq + '. ') + x.name + ' — ' + dur(x.sec)) + '"></span>';
     }).join('') + '</div>';
     var steps = '<ol class="steps">' + tl.map(function (x) {
+      if (x.kind === 'progress') {
+        // A mark of pieces done: a point in time between the stages.
+        var what = x.delta ? (x.delta > 0 ? 'Готово +' + x.delta : 'Виправлено −' + (-x.delta)) : 'Усього змінено';
+        return '<li class="step step--qty">' +
+          '<span class="step__mark" aria-hidden="true">✓</span>' +
+          '<div class="step__body"><p class="step__name">' + what + ' → ' + x.totalAfter + '/' + x.qtyTotal + ' шт</p>' +
+          (x.note ? '<p class="step__comment">' + esc(x.note) + '</p>' : '') +
+          '<p class="step__time">' + stamp(x.from) + (x.worker ? ' · ' + esc(x.worker) : '') + '</p></div>' +
+          '<span class="step__dur">' + Math.round(x.totalAfter / (x.qtyTotal || 1) * 100) + '%</span></li>';
+      }
       var pause = x.kind === 'pause';
       var name = pause ? 'Пауза: ' + x.name.charAt(0).toLowerCase() + x.name.slice(1) : x.name + (x.part ? ' (продовження)' : '');
       return '<li class="step' + (pause ? ' step--pause' : '') + '">' +
