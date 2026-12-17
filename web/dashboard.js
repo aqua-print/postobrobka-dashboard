@@ -241,6 +241,7 @@
     Api.lockAndClear();
     clearUser();
     if (window.Admin) window.Admin.reset();
+    $('demo-banner').hidden = true;
     S.stats = null; S.sig = '';
     showLogin();
   }
@@ -278,6 +279,7 @@
   function setStats(d, r, cached) {
     if (d.today) S.today = d.today;
     if (d.user && !cached) saveUser(d.user);
+    $('demo-banner').hidden = !d.demo; // demo rows exist (Demo.gs): a yellow strip on every tab
     if (!cached) Api.saveBoard(d, Date.now());
     var s = sig(d);
     if (S.stats && s === S.sig) return;
@@ -470,6 +472,16 @@
   }
 
   // ---------- Period controls ----------
+  /** Logo: «Огляд» with the default period (this month), from anywhere — the settings tab included. */
+  function goHome(ev) {
+    if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; // a new tab / window: let the link work
+    ev.preventDefault();
+    if (location.hash) history.pushState(null, '', location.pathname + location.search);
+    route(true);
+    window.scrollTo(0, 0);
+    setPeriod('month', S.today);
+  }
+
   function setPeriod(mode, anchor) {
     S.mode = mode;
     S.anchor = anchor;
@@ -502,6 +514,7 @@
     });
     $('orders').addEventListener('click', onOrderClick);
     $('pass-form').addEventListener('submit', onPassSubmit);
+    $('logo-home').addEventListener('click', goHome);
     $('pass-cancel').addEventListener('click', logout);
     window.addEventListener('hashchange', function () { route(true); });
     renderPeriod();

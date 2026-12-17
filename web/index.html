@@ -86,8 +86,10 @@
   <div id="dash-view" class="shell" hidden>
     <header class="topbar">
       <div class="topbar__in">
-        <img class="head__logo logo--on-light" src="logo/aqua-print_black.png" alt="Aqua Print" width="118" height="22">
-        <img class="head__logo logo--on-dark" src="logo/aqua-print_white.png" alt="Aqua Print" width="118" height="22" loading="lazy">
+        <a id="logo-home" class="home-link" href="./" aria-label="На головну">
+          <img class="head__logo logo--on-light" src="logo/aqua-print_black.png" alt="" width="118" height="22">
+          <img class="head__logo logo--on-dark" src="logo/aqua-print_white.png" alt="" width="118" height="22" loading="lazy">
+        </a>
         <nav id="tabs" class="tabs" aria-label="Розділи" hidden>
           <a class="tab" href="#" data-tab="overview" aria-current="page">Огляд</a>
           <a class="tab" href="#admin" data-tab="admin">Налаштування</a>
@@ -101,6 +103,9 @@
         </div>
       </div>
     </header>
+    <div id="demo-banner" class="demo-strip" role="status" hidden>
+      <div class="demo-strip__in"><b>Показано демо-дані.</b> Видалити: Постобробка → Видалити демо-дані</div>
+    </div>
 
   <div id="overview-view" class="page">
     <header class="head">

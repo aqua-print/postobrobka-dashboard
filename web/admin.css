@@ -4,6 +4,8 @@
 .topbar { background: var(--card); border-bottom: 1px solid var(--border); }
 .topbar__in { max-width: 1240px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
 .topbar .head__logo { width: 118px; }
+.home-link { display: inline-flex; align-items: center; cursor: pointer; text-decoration: none; border-radius: 4px; }
+.home-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
 .tabs { display: flex; gap: 4px; padding-left: 20px; border-left: 1px solid var(--border); }
 .tab { padding: 8px 12px; border-radius: var(--radius-btn); color: var(--muted); font-size: 14px; font-weight: 500; text-decoration: none; }
 .tab:hover { color: var(--text); }
@@ -154,3 +156,8 @@
   .prow__acts { grid-column: 1 / -1; justify-content: flex-start; }
   .prow--sub { grid-template-columns: 1fr; }
 }
+
+/* ---------- Demo data strip (both tabs) ---------- */
+.demo-strip { background: var(--wait-soft); border-bottom: 1px solid var(--wait); color: var(--wait-text); }
+.demo-strip__in { max-width: 1240px; margin: 0 auto; padding: 10px 24px; font-size: 14px; }
+@media (max-width: 640px) { .demo-strip__in { padding: 10px 14px; } }

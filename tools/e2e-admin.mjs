@@ -85,6 +85,7 @@ const login = async (l, p) => {
 };
 const api = (body) => fetch(BASE + '/api', { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
 async function tokenOf(l, p = PASS) { return (await api({ action: 'login', login: l, password: p, with_board: false })).data.token; }
+const idleMain = `!document.getElementById('main').classList.contains('is-loading')`;
 const adminView = `!document.getElementById('admin-view').hidden`;
 const amain = (sel) => `document.querySelector('#a-main ${sel}')`;
 async function logoutUi() { await click('#btn-logout'); await waitFor(`!document.getElementById('login-view').hidden`, 'форма входу'); }
@@ -308,6 +309,47 @@ await step('темна тема і телефон: адмінка без гор�
   await waitFor(`${amain('.prow')}`, 'люди');
   assert(await ev(`document.documentElement.scrollWidth <= window.innerWidth + 1`), 'люди: ширина ' + await ev(`document.documentElement.scrollWidth`));
   await shot('admin-people-phone', 390, 844);
+});
+
+await step('логотип → «Огляд» з поточним місяцем, з будь-якого місця', async () => {
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  const link = await ev(`(function(){var a=document.getElementById('logo-home'), s=getComputedStyle(a);
+    return {tag:a.tagName, label:a.getAttribute('aria-label'), href:a.getAttribute('href'), cursor:s.cursor, deco:s.textDecorationLine};})()`);
+  assert(link.tag === 'A' && link.label === 'На головну' && link.href && link.cursor === 'pointer' && link.deco === 'none', 'посилання: ' + JSON.stringify(link));
+  // from settings, after moving to another period
+  await ev(`location.hash = '#admin/orders'; true`);
+  await waitFor(`${adminView}`, 'налаштування');
+  await click('#logo-home');
+  await waitFor(`!document.getElementById('overview-view').hidden && document.getElementById('admin-view').hidden && !location.hash`, 'огляд після логотипа');
+  await click('[data-mode=week]');
+  await click('#prev');
+  await waitFor(idleMain, 'інший період');
+  await click('#logo-home');
+  await waitFor(`document.querySelector('[data-mode=month]').getAttribute('aria-pressed') === 'true' && document.getElementById('next').disabled`, 'поточний місяць');
+  assert(await ev(`document.querySelector('[data-tab=overview]').getAttribute('aria-current') === 'page'`), 'вкладка «Огляд»');
+});
+
+await step('демо-дані: жовта стрічка на обох вкладках, у застосунку працівника їх немає', async () => {
+  const seeded = await (await fetch(BASE + '/__dev/demo?on=1')).json();
+  assert(seeded.Orders === 25, 'додано: ' + JSON.stringify(seeded));
+  await goto('');
+  await waitFor(`!document.getElementById('dash-view').hidden && !document.getElementById('demo-banner').hidden`, 'стрічка на огляді');
+  assert((await text('#demo-banner')).indexOf('Постобробка → Видалити демо-дані') >= 0, 'текст стрічки');
+  await ev(`window.__P = true`).catch(() => {});
+  await waitFor(`document.querySelectorAll('button.orow').length >= 20 && !document.getElementById('main').classList.contains('is-loading')`, 'демо на огляді');
+  await shot('overview-demo', 1440, 1700);
+  await ev(`location.hash = '#admin/lists'; true`);
+  await waitFor(`${adminView} && !document.getElementById('demo-banner').hidden && document.getElementById('demo-banner').offsetHeight > 0`, 'стрічка в налаштуваннях');
+  await waitFor(`(document.querySelector('#a-sec-custom') || {textContent: ''}).textContent.indexOf('Пакування') >= 0`, '«Вписані вручну» з демо');
+  await shot('admin-demo-lists');
+  const board = (await api({ action: 'getBoard', token: await tokenOf('ivan') })).data;
+  assert(!/Д9[0-2]\d/.test(JSON.stringify(board)), 'getBoard без демо');
+  const cleared = await (await fetch(BASE + '/__dev/demo?on=0')).json();
+  assert(cleared.Orders === 25, 'видалено: ' + JSON.stringify(cleared));
+  await ev(`location.hash = ''; true`);
+  await goto('');
+  await waitFor(`!document.getElementById('dash-view').hidden && document.querySelectorAll('button.orow').length`, 'огляд');
+  await waitFor(`document.getElementById('demo-banner').hidden`, 'стрічки немає після видалення');
 });
 
 await step('без помилок JavaScript у консолі', async () => {
