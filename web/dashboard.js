@@ -526,7 +526,9 @@
     esc: esc, dur: dur, times: times, kyiv: kyiv, stamp: stamp, pad: pad, setLoading: setLoading,
     user: loadUser, saveUser: saveUser,
     /** admin.js is loaded after this file: it asks for the route again once it is ready. */
-    reroute: function () { routed = ''; if (!$('dash-view').hidden) route(); }, today: function () { return S.today; },
+    reroute: function () { routed = ''; if (!$('dash-view').hidden) route(); },
+    /** admin.js replaced an old address by the merged page's one: it is already shown. */
+    routedTo: function (hash) { routed = hash; }, today: function () { return S.today; },
     /** Errors every admin call can get: session gone, temporary password, rights taken away. */
     fatal: function (e) {
       if (e.code === 'auth' || e.code === 'must_change') { showError(e); return true; }

@@ -173,7 +173,33 @@ await step('адмін додає менеджера з доступом; той
   await waitFor(`${adminView} && document.querySelectorAll('#a-main .litem').length`, 'менеджер з доступом бачить етапи');
 });
 
+await step('меню: 4 пункти; старі адреси ведуть на об\'єднані сторінки', async () => {
+  const items = await ev(`[].map.call(document.querySelectorAll('.anav__item'), function(a){return a.textContent}).join('|')`);
+  assert(items === 'Люди|Етапи / причини паузи|Замовлення|Журнали і параметри', 'пункти: ' + items);
+  const cases = [['stages', 'lists', '#a-sec-stages'], ['reasons', 'lists', '#a-sec-reasons'], ['custom', 'lists', '#a-sec-custom'],
+    ['params', 'journals', '#a-sec-params'], ['audit', 'journals', '#a-sec-audit'], ['log', 'journals', '#a-sec-audit'], ['journals', 'journals', '#a-sec-journals']];
+  for (const [old, page, sec] of cases) {
+    await ev(`location.hash = '#admin/${old}'; true`);
+    await waitFor(`location.hash === '#admin/${page}' && document.querySelector('${sec}') && document.querySelector('.anav__item[aria-current=page]').getAttribute('data-sec') === '${page}'`, old + ' → ' + page);
+  }
+  // the journals page holds all three cards
+  assert(await ev(`!!(document.querySelector('#a-sec-journals') && document.querySelector('#a-sec-params') && document.querySelector('#a-sec-audit'))`), 'журнали, параметри, журнал змін на одній сторінці');
+});
+
+await step('картка журналу: «Прийнято в роботу» з журналу; не почато = доступні в застосунку', async () => {
+  const tok = await ev(`localStorage.getItem('postobrobka_dash_token')`);
+  const j = (await api({ action: 'adminJournals', token: tok })).data;
+  const board = (await api({ action: 'getBoard', token: await tokenOf('ivan') })).data;
+  const avail = board.available.filter((o) => o.month === j.current.month).length;
+  assert(j.current.accepted > 0 && j.current.accepted === j.current.started + j.current.notStarted, 'числа: ' + JSON.stringify(j.current));
+  assert(j.current.notStarted === avail, 'ще не почато ' + j.current.notStarted + ' = доступних у застосунку ' + avail);
+  const shown = await ev(`document.querySelector('#a-sec-journals [data-accepted]').textContent`);
+  assert(shown === String(j.current.accepted), 'на картці ' + shown);
+});
+
 await step('етапи: додати, перейменувати (історія теж), вимкнути, змінити порядок', async () => {
+  await ev(`location.hash = '#admin/lists'; true`);
+  await waitFor(`${adminView} && document.querySelectorAll('[data-list=stages] .litem').length`, 'етапи');
   const before = await ev(`[].map.call(document.querySelectorAll('[data-list=stages] .litem'), function(l){return l.getAttribute('data-name')})`);
   await setVal('[data-form=add-item][data-kind=stages] [name=name]', 'Е2Е етап');
   await submit('[data-form=add-item][data-kind=stages]');

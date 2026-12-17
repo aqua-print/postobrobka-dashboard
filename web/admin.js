@@ -8,15 +8,17 @@
   var esc = D.esc, dur = D.dur, times = D.times;
   var root = $('admin-view');
 
+  // One menu item — one page. Old and partial addresses lead to the page that holds that section.
   var NAV = [
-    ['people', 'Люди', 'people'],
-    ['stages', 'Етапи', 'lists'],
-    ['reasons', 'Причини паузи', 'lists'],
-    ['journals', 'Журнали', 'journals'],
-    ['orders', 'Замовлення', 'orders'],
-    ['audit', 'Журнал змін', 'journals'],
-    ['params', 'Параметри', 'journals']
+    ['people', 'Люди'],
+    ['lists', 'Етапи / причини паузи'],
+    ['orders', 'Замовлення'],
+    ['journals', 'Журнали і параметри']
   ];
+  var ALIASES = { stages: 'lists', reasons: 'lists', custom: 'lists', other: 'lists',
+    params: 'journals', settings: 'journals', audit: 'journals', log: 'journals' };
+  /** Section inside the page to scroll to, for the old addresses. */
+  var ANCHORS = { reasons: 'reasons', custom: 'custom', other: 'custom', params: 'params', settings: 'params', audit: 'audit', log: 'audit' };
   var ROLE_LABEL = { worker: 'Працівник — застосунок', manager: 'Менеджер — дашборд', admin: 'Адмін — усе' };
   var STATE_LABEL = { in_progress: 'в роботі', paused: 'на паузі', done: 'завершено' };
 
@@ -112,22 +114,27 @@
 
   function open(section) {
     frame();
-    if (!NAV.some(function (n) { return n[0] === section; })) section = 'people';
-    var page = NAV.filter(function (n) { return n[0] === section; })[0][2];
-    A.section = section;
+    var anchor = ANCHORS[section] || '';
+    var page = ALIASES[section] || section;
+    if (!NAV.some(function (n) { return n[0] === page; })) page = 'people';
+    if (page !== section) {
+      // Show the address of the merged page (the old one keeps working as a link).
+      history.replaceState(null, '', location.pathname + location.search + '#admin/' + page);
+      D.routedTo('#admin/' + page);
+    }
+    A.section = page;
     [].forEach.call(root.querySelectorAll('.anav__item'), function (a) {
-      if (a.getAttribute('data-sec') === section) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+      if (a.getAttribute('data-sec') === page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
     var samePage = A.page === page;
     A.page = page;
     if (!samePage) $('a-main').innerHTML = '<p class="amuted">Завантаження…</p>';
-    load(page).then(function () { if (samePage || true) scrollTo(section); });
+    load(page).then(function () { scrollToSection(anchor); });
   }
 
-  function scrollTo(section) {
-    var el = $('a-sec-' + section);
-    if (el && el.scrollIntoView && ['reasons', 'audit', 'params'].indexOf(section) >= 0) el.scrollIntoView({ block: 'start' });
-    else window.scrollTo(0, 0);
+  function scrollToSection(anchor) {
+    var el = anchor && $('a-sec-' + anchor);
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0);
   }
 
   function load(page) {
@@ -328,10 +335,15 @@
 
   // ---------- Journals, parameters, audit ----------
   function journalBox(j, title) {
-    var sub = 'у роботі ' + j.inProgress + (j.changedBy ? ' · додав ' + esc(shortName(String(j.changedBy).replace(/\s*\(.*\)$/, ''))) + (j.changedAt ? ', ' + dm(j.changedAt) : '') : '');
+    var who = j.changedBy ? 'додав ' + esc(shortName(String(j.changedBy).replace(/\s*\(.*\)$/, ''))) + (j.changedAt ? ', ' + dm(j.changedAt) : '') : '';
+    // «Прийнято в роботу» — статус у журналі; «почато» — є в обліку; решта — серед доступних у застосунку.
+    var counts = j.accepted == null
+      ? '<p class="amuted small">«Прийнято в роботу»: журнал зараз не читається</p>'
+      : '<p class="jbox__count"><b data-accepted>' + j.accepted + '</b> «Прийнято в роботу» в журналі</p>' +
+        '<p class="amuted small">почато в застосунку — ' + j.started + ', ще не почато — ' + j.notStarted + '</p>';
     return '<div class="jbox"><p class="jbox__eyebrow">' + title + '</p>' +
-      '<p class="jbox__title">' + (j.month ? 'журнал ' + esc(j.label.toUpperCase()) : '—') + '</p>' +
-      '<p class="amuted small">' + sub + '</p>' +
+      '<p class="jbox__title">' + (j.month ? 'журнал ' + esc(j.label.toUpperCase()) : '—') + '</p>' + counts +
+      (who ? '<p class="amuted small">' + who + '</p>' : '') +
       (j.url ? '<a class="alink small" href="' + esc(j.url) + '" target="_blank" rel="noopener">Відкрити таблицю ↗</a>' : '<span class="amuted small">посилання не задано</span>') + '</div>';
   }
 

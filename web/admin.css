@@ -17,7 +17,7 @@
 .anav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 2px; }
 .anav__item { padding: 8px 10px; border-radius: var(--radius-btn); color: var(--text); font-size: 14px; text-decoration: none; }
 .anav__item:hover { background: var(--page); }
-.anav__item[aria-current="true"] { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.anav__item[aria-current="page"] { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
 .amain { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 #a-main { display: flex; flex-direction: column; gap: 16px; }
 .amuted { color: var(--muted); }
@@ -97,6 +97,9 @@
 .jbox { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-btn); margin-bottom: 12px; }
 .jbox__eyebrow { margin: 0; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .jbox__title { margin: 4px 0 2px; font-weight: 600; }
+.jbox__count { margin: 6px 0 0; font-size: 14px; }
+.jbox p.small { margin: 2px 0 0; }
+.jbox .alink { display: inline-block; margin-top: 8px; }
 .check-list { list-style: none; margin: 14px 0 0; padding: 0; font-size: 14px; }
 .check-list li { display: flex; gap: 8px; padding: 4px 0; }
 .check-list .ok { color: var(--success); font-weight: 700; }
