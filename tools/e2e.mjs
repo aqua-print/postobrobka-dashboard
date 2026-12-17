@@ -120,6 +120,78 @@ await step('керівник: вхід одним викликом, підсум
   await shot('01-month-light');
 });
 
+await step('«Зараз у роботі»: під картками, числа як у сервера, не почато = «Доступні» застосунку, порядок, перші 10', async () => {
+  await waitFor(`!document.getElementById('now-card').hidden`, 'блок');
+  assert(await ev(`document.getElementById('now-card').previousElementSibling.classList.contains('kpis')`), 'одразу під чотирма картками');
+  const tok = `localStorage.getItem('postobrobka_dash_token')`;
+  const s = await ev(`fetch('/api',{method:'POST',body:JSON.stringify({action:'getStats',token:${tok},from:window.__PERIOD__.from,to:window.__PERIOD__.to})}).then(function(r){return r.json()})`);
+  const c = s.data.current;
+  assert(c && !c.error && c.total === c.notStarted + c.inProgress + c.paused, 'підсумок: ' + JSON.stringify(c).slice(0, 200));
+  const other = await ev(`fetch('/api',{method:'POST',body:JSON.stringify({action:'getStats',token:${tok},from:'2026-01-01',to:'2026-01-31'})}).then(function(r){return r.json()})`);
+  assert(JSON.stringify(other.data.current) === JSON.stringify(c), 'не залежить від періоду (і не змінюється між запитами)');
+  const w = await (await fetch(BASE + '/api', { method: 'POST', body: JSON.stringify({ action: 'login', login: 'ivan', password: 'dev-pass-123', with_board: false }) })).json();
+  const board = await (await fetch(BASE + '/api', { method: 'POST', body: JSON.stringify({ action: 'getBoard', token: w.data.token, refresh: false }) })).json();
+  assert(c.notStarted === board.data.available.length, 'не почато ' + c.notStarted + ' ≠ «Доступні» ' + board.data.available.length);
+  const sum = await text('#now-sum');
+  const want = `«Прийнято в роботу» в журналах (поточний і попередній місяць) — ${c.total}; з них не почато — ${c.notStarted}, в роботі — ${c.inProgress}, на паузі — ${c.paused}; прострочено — ${c.overdue}`;
+  assert(sum === want, 'рядок підсумку: ' + sum);
+  assert((await ev(`!!document.querySelector('#now-sum .now__late')`)) === (c.overdue > 0), 'прострочено червоним лише якщо > 0');
+  const rows = () => ev(`[].map.call(document.querySelectorAll('#now-rows .nrow'), function(r){return {num:r.querySelector('.nrow__num').textContent, late:r.querySelector('.nrow__due').classList.contains('now__late'), st:r.querySelector('.nrow__state').textContent}})`);
+  let r = await rows();
+  assert(r.length === Math.min(10, c.total), 'рядків ' + r.length + ' з ' + c.total);
+  assert(r.map((x) => x.num).join() === c.items.slice(0, 10).map((x) => x.number).join(), 'порядок як у сервера');
+  const lateIdx = r.map((x) => x.late);
+  assert(lateIdx.indexOf(false) < 0 || lateIdx.lastIndexOf(true) < lateIdx.indexOf(false), 'прострочені вгорі');
+  for (const x of r) assert(/^не почато$|^в роботі( · [^·]+)?( · етап [^·]+)?( · (\d+ год \d\d хв|\d+ хв|< 1 хв))$|^на паузі( · [^·]+)?( · чекає (\d+ год \d\d хв|\d+ хв|< 1 хв))$/.test(x.st), 'стан: ' + x.st);
+  // The sorting itself: overdue, then by date, no date last
+  const it = c.items;
+  for (let i = 1; i < it.length; i++) {
+    const a = it[i - 1], b = it[i];
+    assert(a.overdue >= b.overdue, 'прострочені вгорі (сервер)');
+    if (a.overdue === b.overdue && a.deadline_iso && b.deadline_iso) assert(a.deadline_iso <= b.deadline_iso, 'за датою: ' + a.number + ' ' + b.number);
+    if (a.overdue === b.overdue && !a.deadline_iso) assert(!b.deadline_iso, 'без дати — в кінці');
+  }
+  if (c.total > 10) {
+    assert((await text('#now-more')) === `Показати всі (${c.total})`, 'кнопка: ' + await text('#now-more'));
+    await click('#now-more');
+    assert((await rows()).length === c.total, 'показано всі');
+    await click('#now-more');
+    assert((await rows()).length === 10, 'знову перші 10');
+  } else {
+    assert(await ev(`document.getElementById('now-more').hidden`), 'кнопки немає, якщо до 10');
+  }
+});
+
+await step('«Зараз у роботі»: понад 10 — перші 10 і «Показати всі (N)», прострочені червоним угорі', async () => {
+  await fetch(BASE + '/__dev/journal-extra?n=14');
+  try {
+    await click('#prev');
+    await waitFor(idle, 'інший період');
+    await click('#next');
+    await waitFor(`${idle} && document.querySelectorAll('#now-rows .nrow').length === 10`, 'перші 10');
+    const total = Number((await text('#now-sum')).match(/— (\d+);/)[1]);
+    assert(total >= 19, 'разом ' + total);
+    assert((await text('#now-more')) === `Показати всі (${total})`, 'кнопка: ' + await text('#now-more'));
+    await click('#now-more');
+    assert((await ev(`document.querySelectorAll('#now-rows .nrow').length`)) === total, 'показано всі');
+    const late = await ev(`[].map.call(document.querySelectorAll('#now-rows .nrow__due'), function(e){return e.classList.contains('now__late') && getComputedStyle(e).color})`);
+    const n = late.indexOf(false);
+    assert(late[0] && n > 0 && late.slice(n).every((x) => x === false) && late.slice(0, n).every((x) => x === late[0]), 'прострочені вгорі, червоним: ' + JSON.stringify(late));
+    assert(late[0] !== await ev(`getComputedStyle(document.querySelectorAll('#now-rows .nrow__due')[${n}]).color`), 'колір відрізняється');
+    const dues = await ev(`[].map.call(document.querySelectorAll('#now-rows .nrow__due'), function(e){return e.textContent})`);
+    assert(dues[dues.length - 1] === '—', 'без дати — в кінці: ' + dues.join());
+    await shot('06-now-all', 1440, 1700);
+    await click('#now-more');
+    assert((await ev(`document.querySelectorAll('#now-rows .nrow').length`)) === 10, 'згорнуто до 10');
+  } finally {
+    await fetch(BASE + '/__dev/journal-extra?n=0');
+  }
+  await click('#prev');
+  await waitFor(idle, 'інший період');
+  await click('#next');
+  await waitFor(`${idle} && document.getElementById('now-more').hidden`, 'знову без зайвих');
+});
+
 await step('рядок таблиці: розгортання з етапами і паузою посеред етапу, один відкритий, повторний клік згортає', async () => {
   const rowOf = (n) => `[].filter.call(document.querySelectorAll('button.orow'), function(b){return b.querySelector('.c-no').textContent===${JSON.stringify(n)}})[0]`;
   await ev(`${rowOf('Д23')}.click(); true`);
@@ -253,6 +325,7 @@ await step('телефон 390 px: без прокрутки сторінки в
   await sleep(300);
   assert(await ev(`document.documentElement.scrollWidth <= 390`), 'ширина ' + await ev('document.documentElement.scrollWidth'));
   assert(await ev(`document.querySelector('.otable').scrollWidth > document.querySelector('.otable').clientWidth`), 'таблиця гортається');
+  assert(await ev(`getComputedStyle(document.querySelector('.nrow--head')).display === 'none' && document.querySelector('.ntable').scrollWidth <= document.querySelector('.ntable').clientWidth`), '«Зараз у роботі» — картками, без прокрутки вбік');
   await sleep(400);
   // Chart opens scrolled to the latest days; no date label is cut by the edge (scrolled to either end).
   // The left edge (where the eye starts reading) must not cut a date label.

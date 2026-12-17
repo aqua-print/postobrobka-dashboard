@@ -297,9 +297,56 @@
     var k = d.kpi;
     $('k-avg').textContent = k.donePeriod ? dur(k.avgWorkSec) : '—';
     $('k-wait').textContent = k.donePeriod ? Math.round(k.waitShare * 100) + '%' : '—';
+    renderNow(d);
     renderDays(d);
     renderStages(d);
     renderOrders(d);
+  }
+
+  // ---------- «Зараз у роботі»: current state, the same for every period ----------
+  var NOW_FIRST = 10;
+  function renderNow(d) {
+    var c = d.current;
+    $('now-card').hidden = !c; // an older server without the block
+    if (!c) return;
+    $('now-error').hidden = !c.error;
+    $('now-sum').hidden = $('now-table').hidden = !!c.error;
+    $('now-more').hidden = true;
+    if (c.error) return;
+    $('now-sum').innerHTML = '«Прийнято в роботу» в журналах (поточний і попередній місяць) — <b>' + c.total + '</b>; ' +
+      'з них не почато — <b>' + c.notStarted + '</b>, в роботі — <b>' + c.inProgress + '</b>, на паузі — <b>' + c.paused + '</b>; ' +
+      '<span class="' + (c.overdue ? 'now__late' : '') + '">прострочено — <b>' + c.overdue + '</b></span>';
+    if (!c.items.length) {
+      $('now-rows').innerHTML = '<p class="empty">Зараз немає замовлень, прийнятих у роботу.</p>';
+      return;
+    }
+    var since = function (iso) { return iso ? Math.max(0, (Date.now() - Date.parse(iso)) / 1000) : 0; };
+    var list = S.nowAll ? c.items : c.items.slice(0, NOW_FIRST);
+    $('now-rows').innerHTML = list.map(function (o) {
+      var due = o.deadline_iso ? ddmm(o.deadline_iso) : (o.deadline || '—');
+      var st;
+      if (o.state === 'in_progress') {
+        st = '<span class="nstate nstate--work">в роботі</span>' + (o.worker ? ' · ' + esc(o.worker) : '') +
+          (o.stage ? ' · етап ' + esc(o.stage) : '') + (o.stage_from ? ' · ' + dur(since(o.stage_from)) : '');
+      } else if (o.state === 'paused') {
+        st = '<span class="nstate nstate--wait">на паузі</span>' + (o.pause ? ' · ' + esc(o.pause) : '') +
+          (o.pause_from ? ' · чекає ' + dur(since(o.pause_from)) : '');
+      } else {
+        st = '<span class="nstate">не почато</span>';
+      }
+      return '<div class="nrow" role="row" data-key="' + esc(o.order_key) + '">' +
+        '<span role="cell" class="nrow__num">' + esc(o.number) + '</span>' +
+        '<span role="cell" class="nrow__client">' + esc(o.client) + '</span>' +
+        '<span role="cell" class="c-item" data-label="Виріб">' + esc(o.item) + '</span>' +
+        '<span role="cell" class="nrow__due' + (o.overdue ? ' now__late' : '') + '" data-label="Здати до">' + esc(due) +
+          (o.overdue ? '<span class="sr-only"> (прострочено)</span>' : '') + '</span>' +
+        '<span role="cell" class="nrow__state" data-label="Стан">' + st + '</span>' +
+      '</div>';
+    }).join('');
+    if (c.items.length > NOW_FIRST) {
+      $('now-more').hidden = false;
+      $('now-more').textContent = S.nowAll ? 'Показати перші ' + NOW_FIRST : 'Показати всі (' + c.items.length + ')';
+    }
   }
 
   function num(x) { return String(x).replace('.', ','); }
@@ -513,6 +560,7 @@
       });
     });
     $('orders').addEventListener('click', onOrderClick);
+    $('now-more').addEventListener('click', function () { S.nowAll = !S.nowAll; if (S.stats) renderNow(S.stats); });
     $('pass-form').addEventListener('submit', onPassSubmit);
     $('logo-home').addEventListener('click', goHome);
     $('pass-cancel').addEventListener('click', logout);

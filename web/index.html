@@ -146,6 +146,28 @@
         <div class="card kpi"><p class="kpi__label">Очікування (паузи)</p><p class="kpi__value kpi__value--wait" id="k-wait">—</p><p class="kpi__sub">від загального часу замовлень</p></div>
       </section>
 
+      <section id="now-card" class="card now" aria-labelledby="h-now" hidden>
+        <div class="orders__head">
+          <div>
+            <h2 id="h-now" class="card__title">Зараз у роботі</h2>
+            <p class="card__hint">Поточний стан — не залежить від обраного періоду</p>
+          </div>
+        </div>
+        <p id="now-error" class="now__error" role="status" hidden>Не вдалося прочитати журнал</p>
+        <p id="now-sum" class="now__sum"></p>
+        <div id="now-table" class="ntable" role="table" aria-label="Замовлення, прийняті в роботу">
+          <div class="nrow nrow--head" role="row">
+            <span role="columnheader">№</span>
+            <span role="columnheader">Замовник</span>
+            <span role="columnheader">Виріб</span>
+            <span role="columnheader">Здати до</span>
+            <span role="columnheader">Стан</span>
+          </div>
+          <div id="now-rows"></div>
+        </div>
+        <button id="now-more" class="ctl ctl--small now__more" type="button" hidden></button>
+      </section>
+
       <div class="charts">
         <section class="card chart" aria-labelledby="h-days">
           <h2 id="h-days" class="card__title">Завершені замовлення по днях</h2>
