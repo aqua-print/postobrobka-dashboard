@@ -1,8 +1,9 @@
-// Dashboard checks in a real browser (headless Edge/Chrome over the DevTools Protocol).
+// Dashboard checks in a real browser (separate headless Chromium over the DevTools Protocol; tools/browser.mjs).
 // Starts the local server of the worker app repository (Apps Script imitation, test data) that also serves this dashboard.
 // Needs both repositories side by side:  …/postobrobka-app  and  …/postobrobka-dashboard
-// Run: node tools/e2e.mjs        (APP_DIR=<path to postobrobka-app>, BROWSER=<chrome/msedge>, SHOTS=<folder for screenshots>)
+// Run: node tools/e2e.mjs        (APP_DIR=<path to postobrobka-app>, BROWSER=<Chromium; default: Playwright Chromium>, SHOTS=<folder for screenshots>)
 import { spawn } from 'node:child_process';
+import { launchBrowser } from './browser.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,12 +15,6 @@ const devServer = path.join(appDir, 'tools', 'dev-server.mjs');
 if (!fs.existsSync(devServer)) { console.error('Не знайдено ' + devServer + '. Покладіть postobrobka-app поруч або вкажіть APP_DIR=…'); process.exit(2); }
 const PORT = 8792, DBG = 9343;
 const BASE = `http://localhost:${PORT}`;
-const browserPath = process.env.BROWSER || [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-].find((p) => fs.existsSync(p));
-if (!browserPath) { console.error('Не знайдено Chrome/Edge. Вкажіть BROWSER=…'); process.exit(2); }
 const SHOTS = process.env.SHOTS || '';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30,8 +25,7 @@ process.on('exit', cleanup);
 procs.push(spawn(process.execPath, [devServer], {
   env: { ...process.env, PORT: String(PORT), API_DELAY_MS: '300', DASH_DIR: path.join(here, '..', 'web') }, stdio: 'ignore'
 }));
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-dash-e2e-'));
-procs.push(spawn(browserPath, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${DBG}`, `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' }));
+procs.push(launchBrowser({ port: DBG, prefix: 'pb-dash-e2e-' })); // separate Chromium, password manager off (tools/browser.mjs)
 
 async function waitHttp(url, tries = 150) {
   for (let i = 0; i < tries; i++) { try { const r = await fetch(url); if (r.ok) return r; } catch (e) { /* not ready */ } await sleep(100); }

@@ -41,7 +41,14 @@
 
 - `node ../postobrobka-app/tools/dev-server.mjs` → <http://localhost:8787/dashboard/?as=boss>
   (тестові дані; логін `boss`, пароль `dev-pass-123` — лише для локального сервера).
-- `node tools/e2e.mjs` — перевірки в браузері (Edge/Chrome без вікна); `SHOTS=<папка>` — ще й знімки екрана.
+- `node tools/e2e.mjs` — перевірки в браузері (Chromium без вікна); `SHOTS=<папка>` — ще й знімки екрана.
+- **Браузер для перевірок** — окремий Chromium від Playwright, ніколи не системний Edge чи Chrome. Один раз:
+  `npx playwright install chromium`. Запускає його `tools/browser.mjs` (однаковий в обох репозиторіях): тимчасовий профіль,
+  вимкнені менеджер паролів і автозаповнення (`--password-store=basic`, `--disable-features=…`,
+  `credentials_enable_service=false`, `profile.password_manager_enabled=false`, `autofill.profile_enabled=false`),
+  після перевірки профіль видаляється. Системний браузер у `BROWSER=` відхиляється.
+  Причина: системний Edge без вікна на нашій формі входу перевіряв пароль Windows перед автозаповненням — у журналі
+  «Безпека» події 4625 (Logon Type 2, msedge.exe), потім 4740, і обліковий запис Windows блокувався.
 - `node tools/e2e-admin.mjs` — перевірки вкладки «Налаштування» (доступ, люди, тимчасовий пароль, етапи,
   виправлення часу, журнал змін, параметри, телефон і темна тема).
 - Адмінка локально: <http://localhost:8787/dashboard/?as=admin#admin/people>.
