@@ -37,6 +37,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
   <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="dashboard.css">
+  <link rel="stylesheet" href="admin.css">
 </head>
 <body>
   <!-- Login: the same screen as in the app -->
@@ -59,12 +60,51 @@
     </form>
   </section>
 
-  <!-- Dashboard -->
-  <div id="dash-view" class="page" hidden>
+  <!-- Temporary password → the person sets their own (same look as login) -->
+  <section id="pass-view" class="login" hidden>
+    <img class="login__logo logo--on-light" src="logo/aqua-print_black.png" alt="Aqua Print" width="200" height="38" loading="lazy">
+    <img class="login__logo logo--on-dark" src="logo/aqua-print_white.png" alt="Aqua Print" width="200" height="38" loading="lazy">
+    <form id="pass-form" class="login__card" novalidate>
+      <h1 class="login__title">Новий пароль</h1>
+      <p class="login__sub">Ви увійшли з тимчасовим паролем. Придумайте свій — щонайменше 8 символів.</p>
+      <input type="text" name="username" autocomplete="username" id="pass-user" hidden>
+      <label class="field">
+        <span class="field__label">Новий пароль</span>
+        <input id="pass-new" class="input" type="password" autocomplete="new-password" minlength="8" required>
+      </label>
+      <label class="field">
+        <span class="field__label">Ще раз</span>
+        <input id="pass-again" class="input" type="password" autocomplete="new-password" minlength="8" required>
+      </label>
+      <p id="pass-error" class="login__error" role="alert" hidden></p>
+      <button id="pass-submit" class="btn btn--primary btn--block" type="submit">Зберегти і продовжити</button>
+      <button id="pass-cancel" class="btn btn--ghost btn--block" type="button">Вийти</button>
+    </form>
+  </section>
+
+  <!-- Dashboard: top bar (Огляд / Налаштування) + the two views -->
+  <div id="dash-view" class="shell" hidden>
+    <header class="topbar">
+      <div class="topbar__in">
+        <img class="head__logo logo--on-light" src="logo/aqua-print_black.png" alt="Aqua Print" width="118" height="22">
+        <img class="head__logo logo--on-dark" src="logo/aqua-print_white.png" alt="Aqua Print" width="118" height="22" loading="lazy">
+        <nav id="tabs" class="tabs" aria-label="Розділи" hidden>
+          <a class="tab" href="#" data-tab="overview" aria-current="page">Огляд</a>
+          <a class="tab" href="#admin" data-tab="admin">Налаштування</a>
+        </nav>
+        <span id="user-label" class="topbar__user"></span>
+        <div class="head__tools">
+          <button id="btn-theme" class="ctl ctl--icon" type="button" aria-label="Тема" title="Світла / темна тема">
+            <span id="theme-icon" class="theme-icon" aria-hidden="true"></span>
+          </button>
+          <button id="btn-logout" class="ctl" type="button">Вийти</button>
+        </div>
+      </div>
+    </header>
+
+  <div id="overview-view" class="page">
     <header class="head">
       <div class="head__brand">
-        <img class="head__logo logo--on-light" src="logo/aqua-print_black.png" alt="Aqua Print" width="132" height="25">
-        <img class="head__logo logo--on-dark" src="logo/aqua-print_white.png" alt="Aqua Print" width="132" height="25" loading="lazy">
         <div class="head__titles">
           <p class="head__eyebrow">Постобробка · аналітика</p>
           <h1 class="head__title">Огляд роботи відділу</h1>
@@ -84,12 +124,6 @@
           <button class="ctl" type="button" data-mode="day" aria-pressed="false">День</button>
           <button class="ctl" type="button" data-mode="week" aria-pressed="false">Тиждень</button>
           <button class="ctl" type="button" data-mode="month" aria-pressed="true">Місяць</button>
-        </div>
-        <div class="head__tools">
-          <button id="btn-theme" class="ctl ctl--icon" type="button" aria-label="Тема" title="Світла / темна тема">
-            <span id="theme-icon" class="theme-icon" aria-hidden="true"></span>
-          </button>
-          <button id="btn-logout" class="ctl" type="button">Вийти</button>
         </div>
       </div>
     </header>
@@ -143,6 +177,11 @@
     </main>
   </div>
 
+  <!-- Settings (admin; manager with access): filled by admin.js -->
+  <div id="admin-view" class="page admin" hidden></div>
+  </div>
+
   <script src="dashboard.js"></script>
+  <script src="admin.js"></script>
 </body>
 </html>

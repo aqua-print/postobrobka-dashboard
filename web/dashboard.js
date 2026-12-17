@@ -113,9 +113,78 @@
     $('main').setAttribute('aria-busy', on ? 'true' : 'false');
   }
 
+  // ---------- Who is logged in: header label and the «Налаштування» tab ----------
+  var USER_KEY = (window.STORAGE_PREFIX || 'postobrobka_dash') + '_user';
+  var ROLE_NAMES = { worker: 'worker', manager: 'manager', admin: 'admin' };
+  function loadUser() { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { return null; } }
+  function saveUser(u) {
+    if (!u) return;
+    var cur = loadUser() || {};
+    var next = { name: u.name || cur.name || '', role: u.role || cur.role || '', can_admin: u.can_admin == null ? !!cur.can_admin : !!u.can_admin };
+    try { localStorage.setItem(USER_KEY, JSON.stringify(next)); } catch (e) { /* ok */ }
+    paintUser();
+  }
+  function clearUser() { try { localStorage.removeItem(USER_KEY); } catch (e) { /* ok */ } }
+  function paintUser() {
+    var u = loadUser() || {};
+    $('user-label').textContent = u.name ? u.name + ' · ' + (ROLE_NAMES[u.role] || u.role || '') : '';
+    $('tabs').hidden = !u.can_admin;
+    if (!$('dash-view').hidden) route(); // rights may have arrived (or gone) with this answer
+  }
+
+  // ---------- Tabs: #admin/... — settings, anything else — overview ----------
+  function isAdminRoute() { return /^#admin(\/|$)/.test(location.hash); }
+  var routed = '';
+  /** Shows the view for the hash. force — on hashchange (a click on the same section reloads it). */
+  function route(force) {
+    var u = loadUser() || {};
+    var admin = isAdminRoute() && !!u.can_admin;
+    var key = admin ? location.hash : 'overview';
+    if (!force && key === routed) return;
+    routed = key;
+    $('overview-view').hidden = admin;
+    $('admin-view').hidden = !admin;
+    [].forEach.call(document.querySelectorAll('[data-tab]'), function (a) {
+      if ((a.getAttribute('data-tab') === 'admin') === admin) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    if (admin && window.Admin && !$('dash-view').hidden) window.Admin.open(location.hash.split('/')[1] || 'people');
+    if (!admin && isAdminRoute() && u.role) history.replaceState(null, '', location.pathname + location.search); // no rights
+  }
+
+  // ---------- Temporary password ----------
+  function showPass() {
+    busy(false);
+    $('dash-view').hidden = true;
+    $('login-view').hidden = true;
+    $('pass-view').hidden = false;
+    $('pass-error').hidden = true;
+    $('pass-user').value = (loadUser() || {}).login || '';
+    setTimeout(function () { $('pass-new').focus(); }, 0);
+  }
+  function onPassSubmit(ev) {
+    ev.preventDefault();
+    var a = $('pass-new').value, b = $('pass-again').value, err = $('pass-error'), btn = $('pass-submit');
+    function show(t) { err.textContent = t; err.hidden = false; }
+    if (a.length < 8) return show('Щонайменше 8 символів.');
+    if (a !== b) return show('Паролі не збігаються.');
+    err.hidden = true;
+    setLoading(btn, true);
+    Api.call('changePassword', { password: a }).then(function (d) {
+      $('pass-new').value = ''; $('pass-again').value = '';
+      if (d && d.user) saveUser(d.user);
+      $('pass-view').hidden = true;
+      showDash();
+      load();
+    }, function (e) {
+      if (e.code === 'auth') { showError(e); return; }
+      show(e.code === 'network' ? 'Немає зв\'язку. Спробуйте ще раз.' : e.message);
+    }).then(function () { setLoading(btn, false); });
+  }
+
   function showLogin(message, html) {
     busy(false); // a cancelled load (logout, expired session) must not leave the page pale
     $('dash-view').hidden = true;
+    $('pass-view').hidden = true;
     $('login-view').hidden = false;
     var e = $('login-error');
     if (message) { if (html) e.innerHTML = message; else e.textContent = message; e.hidden = false; } else e.hidden = true;
@@ -123,7 +192,10 @@
   }
   function showDash() {
     $('login-view').hidden = true;
+    $('pass-view').hidden = true;
     $('dash-view').hidden = false;
+    routed = '';
+    paintUser();
   }
   function setLoading(btn, on) { btn.disabled = on; btn.classList.toggle('is-loading', on); }
 
@@ -151,6 +223,8 @@
       }
       Api.setToken(d.token);
       $('login-password').value = '';
+      saveUser({ name: d.name, role: d.role, can_admin: d.can_admin, login: login });
+      if (d.must_change) { showPass(); return; }
       showDash();
       S.seq++; // anything still in flight from before the login is stale now
       busy(false);
@@ -165,13 +239,16 @@
     Api.call('logout').catch(function () {});
     S.seq++;
     Api.lockAndClear();
+    clearUser();
+    if (window.Admin) window.Admin.reset();
     S.stats = null; S.sig = '';
     showLogin();
   }
 
   // ---------- Data ----------
   function showError(e) {
-    if (e.code === 'auth') { S.seq++; Api.lockAndClear(); S.stats = null; showLogin('Сесія закінчилась. Увійдіть знову.'); return; }
+    if (e.code === 'must_change') { showPass(); return; }
+    if (e.code === 'auth') { S.seq++; Api.lockAndClear(); clearUser(); if (window.Admin) window.Admin.reset(); S.stats = null; showLogin(e.message && e.message.indexOf('вимкнено') >= 0 ? e.message : 'Сесія закінчилась. Увійдіть знову.'); return; }
     if (e.code === 'forbidden') { S.seq++; Api.lockAndClear(); showLogin(noAccess(), true); return; }
     $('err-text').textContent = e.code === 'network' ? 'Немає зв\'язку. Дані не оновлено.' : e.message;
     $('err-banner').hidden = false;
@@ -200,6 +277,7 @@
 
   function setStats(d, r, cached) {
     if (d.today) S.today = d.today;
+    if (d.user && !cached) saveUser(d.user);
     if (!cached) Api.saveBoard(d, Date.now());
     var s = sig(d);
     if (S.stats && s === S.sig) return;
@@ -423,6 +501,9 @@
       });
     });
     $('orders').addEventListener('click', onOrderClick);
+    $('pass-form').addEventListener('submit', onPassSubmit);
+    $('pass-cancel').addEventListener('click', logout);
+    window.addEventListener('hashchange', function () { route(true); });
     renderPeriod();
 
     if (!window.API_URL) { showLogin('Не налаштовано адресу сервера (config.js).'); return; }
@@ -439,6 +520,20 @@
     window.__STATS__ = null;
     load(p).then(function () { if (S.stats) Api.perfMark(cached ? 'open:fresh_after_cache' : 'open:fresh', performance.now()); });
   }
+
+  // Shared with admin.js
+  window.Dash = {
+    esc: esc, dur: dur, times: times, kyiv: kyiv, stamp: stamp, pad: pad, setLoading: setLoading,
+    user: loadUser, saveUser: saveUser,
+    /** admin.js is loaded after this file: it asks for the route again once it is ready. */
+    reroute: function () { routed = ''; if (!$('dash-view').hidden) route(); }, today: function () { return S.today; },
+    /** Errors every admin call can get: session gone, temporary password, rights taken away. */
+    fatal: function (e) {
+      if (e.code === 'auth' || e.code === 'must_change') { showError(e); return true; }
+      if (e.code === 'forbidden') { saveUser({ can_admin: false }); return true; }
+      return false;
+    }
+  };
 
   init();
 })();

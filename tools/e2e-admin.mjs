@@ -1,0 +1,307 @@
+// Checks of the «Налаштування» tab (admin panel) in a real browser (headless Edge/Chrome over the DevTools Protocol).
+// Starts the local server of the worker app repository (Apps Script imitation, test data) that also serves this dashboard.
+// Needs both repositories side by side:  …/postobrobka-app  and  …/postobrobka-dashboard
+// Run: node tools/e2e-admin.mjs        (APP_DIR=<path to postobrobka-app>, BROWSER=<chrome/msedge>, SHOTS=<folder for screenshots>)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const appDir = path.resolve(process.env.APP_DIR || path.join(here, '..', '..', 'postobrobka-app'));
+const devServer = path.join(appDir, 'tools', 'dev-server.mjs');
+if (!fs.existsSync(devServer)) { console.error('Не знайдено ' + devServer + '. Покладіть postobrobka-app поруч або вкажіть APP_DIR=…'); process.exit(2); }
+const PORT = 8793, DBG = 9344;
+const BASE = `http://localhost:${PORT}`;
+const browserPath = process.env.BROWSER || [
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+].find((p) => fs.existsSync(p));
+if (!browserPath) { console.error('Не знайдено Chrome/Edge. Вкажіть BROWSER=…'); process.exit(2); }
+const SHOTS = process.env.SHOTS || '';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const procs = [];
+function cleanup() { procs.forEach((p) => { try { p.kill(); } catch (e) { /* already closed */ } }); }
+process.on('exit', cleanup);
+
+procs.push(spawn(process.execPath, [devServer], {
+  env: { ...process.env, PORT: String(PORT), API_DELAY_MS: 50, DASH_DIR: path.join(here, '..', 'web') }, stdio: 'ignore'
+}));
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-admin-e2e-'));
+procs.push(spawn(browserPath, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${DBG}`, `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' }));
+
+async function waitHttp(url, tries = 150) {
+  for (let i = 0; i < tries; i++) { try { const r = await fetch(url); if (r.ok) return r; } catch (e) { /* not ready */ } await sleep(100); }
+  throw new Error('Не відповідає: ' + url);
+}
+await waitHttp(BASE + '/dashboard/');
+const page = (await (await waitHttp(`http://127.0.0.1:${DBG}/json/list`)).json()).find((t) => t.type === 'page');
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener('open', r, { once: true }));
+let msgId = 0;
+const pending = new Map(), errors = [];
+ws.addEventListener('message', (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value || a.description).join(' '));
+});
+const cdp = (method, params = {}) => new Promise((res, rej) => {
+  const id = ++msgId;
+  pending.set(id, (m) => (m.error ? rej(new Error(method + ': ' + m.error.message)) : res(m.result)));
+  ws.send(JSON.stringify({ id, method, params }));
+});
+async function ev(expr) {
+  const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error('JS: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text) + '\n  у ' + expr.slice(0, 120));
+  return r.result.value;
+}
+async function waitFor(expr, what, ms = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (await ev(`!!(${expr})`)) return; await sleep(80); }
+  const st = await ev(`JSON.stringify({login: !document.getElementById('login-view').hidden, err: document.getElementById('login-error').textContent,
+    dash: !document.getElementById('dash-view').hidden, rows: document.querySelectorAll('button.orow').length, banner: document.getElementById('err-text').textContent})`).catch(() => '');
+  throw new Error('Не дочекались: ' + what + ' ' + st);
+}
+async function goto(q) {
+  await cdp('Page.navigate', { url: BASE + '/dashboard/' + q });
+  await sleep(300);
+  await waitFor(`document.readyState === 'complete'`, 'завантаження');
+}
+const click = (sel) => ev(`(function(){var e=document.querySelector(${JSON.stringify(sel)}); if(!e) throw new Error('немає ' + ${JSON.stringify(sel)}); e.click(); return true;})()`);
+const text = (sel) => ev(`(document.querySelector(${JSON.stringify(sel)})||{}).textContent||''`);
+const idle = `!document.getElementById('main').classList.contains('is-loading')`;
+const calls = async (reset) => (await fetch(BASE + '/__dev/calls' + (reset ? '?reset=1' : ''))).json();
+const setDelay = (ms) => fetch(BASE + '/__dev/delay?ms=' + ms);
+async function shot(name, width = 1440, height = 1300) {
+  if (!SHOTS) return;
+  await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+  await sleep(200);
+  const r = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+  fs.mkdirSync(SHOTS, { recursive: true });
+  fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.data, 'base64'));
+}
+
+let failed = 0;
+async function step(name, fn) {
+  try { await fn(); console.log('✓ ' + name); } catch (e) { failed++; console.log('✗ ' + name + '\n   ' + e.message); }
+}
+function assert(c, m) { if (!c) throw new Error(m); }
+
+await cdp('Runtime.enable');
+await cdp('Page.enable');
+await cdp('Emulation.setFocusEmulationEnabled', { enabled: true }); // :focus works in a window without focus
+await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+
+const PASS = 'dev-pass-123';
+const login = async (l, p) => {
+  await ev(`document.getElementById('login-login').value=${JSON.stringify(l)}; document.getElementById('login-password').value=${JSON.stringify(p)}; true`);
+  await click('#login-submit');
+};
+const api = (body) => fetch(BASE + '/api', { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
+async function tokenOf(l, p = PASS) { return (await api({ action: 'login', login: l, password: p, with_board: false })).data.token; }
+const adminView = `!document.getElementById('admin-view').hidden`;
+const amain = (sel) => `document.querySelector('#a-main ${sel}')`;
+async function logoutUi() { await click('#btn-logout'); await waitFor(`!document.getElementById('login-view').hidden`, 'форма входу'); }
+async function setVal(sel, v) {
+  await ev(`(function(){var e=document.querySelector(${JSON.stringify(sel)}); if(!e) throw new Error('немає ' + ${JSON.stringify(sel)});
+    e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true})); return true;})()`);
+}
+async function submit(sel) { await ev(`(function(){var f=document.querySelector(${JSON.stringify(sel)}); f.requestSubmit(); return true;})()`); }
+/** «16.12.2026 17:45» in Kyiv time for a moment (ms), computed by the browser. */
+const kyivStr = (ms) => ev(`(function(){var p={}; new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Kyiv',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  .formatToParts(new Date(${ms})).forEach(function(x){p[x.type]=x.value}); return p.day+'.'+p.month+'.'+p.year+' '+p.hour+':'+p.minute;})()`);
+
+await step('менеджер без доступу: вкладки «Налаштування» немає, #admin веде на огляд', async () => {
+  await goto('');
+  await waitFor(`!document.getElementById('login-view').hidden`, 'форма');
+  await login('boss', PASS);
+  await waitFor(`!document.getElementById('dash-view').hidden`, 'дашборд');
+  assert(await ev(`document.getElementById('tabs').hidden`), 'вкладки сховано');
+  await ev(`location.hash = '#admin/people'; true`);
+  await sleep(300);
+  assert(await ev(`!document.getElementById('overview-view').hidden && document.getElementById('admin-view').hidden`), 'адмінку не показано');
+  const r = await api({ action: 'adminPeople', token: await ev(`localStorage.getItem('postobrobka_dash_token')`) });
+  assert(r.error === 'forbidden', 'сервер відмовляє: ' + JSON.stringify(r));
+  await logoutUi();
+});
+
+await step('адмін: вкладка є, «Люди» — таблиця, себе вимкнути не можна', async () => {
+  await login('admin', PASS);
+  await waitFor(`!document.getElementById('tabs').hidden`, 'вкладки');
+  assert((await text('#user-label')).indexOf('admin') > 0, 'хто увійшов: ' + await text('#user-label'));
+  await click('[data-tab=admin]');
+  await waitFor(`${adminView} && document.querySelectorAll('#a-main .prow:not(.prow--head)').length >= 4`, 'люди');
+  await shot('admin-people');
+  await click('[data-act=edit-person][data-login=admin]');
+  assert(await ev(`document.querySelector('[data-act=form-active]').disabled && document.querySelector('[data-act=role][data-role=worker]').disabled`), 'власні роль і стан заблоковано');
+  await click('[data-act=cancel-form]');
+});
+
+let tmpPass = '';
+await step('адмін додає менеджера з доступом; той входить з тимчасовим паролем → новий пароль', async () => {
+  await click('[data-act=add-person]');
+  await setVal('[data-form=person] [name=name]', 'Тест Менеджер');
+  await setVal('[data-form=person] [name=login]', 'e2e_mgr');
+  await click('[data-act=role][data-role=manager]');
+  await click('[data-act=form-access]');
+  tmpPass = await ev(`document.querySelector('[data-form=person] [name=password]').value`);
+  assert(tmpPass.length >= 8, 'згенеровано: ' + tmpPass);
+  await shot('admin-person-form');
+  await submit('[data-form=person]');
+  await waitFor(`[].some.call(document.querySelectorAll('#a-main .prow'), function(r){return r.textContent.indexOf('e2e_mgr')>=0 && r.textContent.indexOf('тимч. пароль')>=0})`, 'новий рядок');
+  assert((await text('#a-flash')).indexOf(tmpPass) > 0, 'пароль показано адміну');
+  await logoutUi();
+  await login('e2e_mgr', tmpPass);
+  await waitFor(`!document.getElementById('pass-view').hidden`, 'екран нового пароля');
+  await shot('admin-pass-view', 1440, 900);
+  await setVal('#pass-new', 'short'); await setVal('#pass-again', 'short');
+  await submit('#pass-form');
+  await waitFor(`!document.getElementById('pass-error').hidden`, 'помилка короткого');
+  await setVal('#pass-new', 'NewPass-2026'); await setVal('#pass-again', 'NewPass-2026');
+  await submit('#pass-form');
+  await waitFor(`!document.getElementById('dash-view').hidden && !document.getElementById('tabs').hidden`, 'дашборд з вкладкою');
+  await logoutUi();
+  await login('e2e_mgr', tmpPass);
+  await waitFor(`!document.getElementById('login-error').hidden`, 'старий пароль не діє');
+  await login('e2e_mgr', 'NewPass-2026');
+  await waitFor(`!document.getElementById('dash-view').hidden`, 'вхід новим паролем');
+  await ev(`location.hash = '#admin/stages'; true`);
+  await waitFor(`${adminView} && document.querySelectorAll('#a-main .litem').length`, 'менеджер з доступом бачить етапи');
+});
+
+await step('етапи: додати, перейменувати (історія теж), вимкнути, змінити порядок', async () => {
+  const before = await ev(`[].map.call(document.querySelectorAll('[data-list=stages] .litem'), function(l){return l.getAttribute('data-name')})`);
+  await setVal('[data-form=add-item][data-kind=stages] [name=name]', 'Е2Е етап');
+  await submit('[data-form=add-item][data-kind=stages]');
+  await waitFor(`document.querySelector('[data-list=stages] .litem[data-name="Е2Е етап"]')`, 'додано');
+  await click('[data-list=stages] .litem[data-name="Е2Е етап"] [data-act=rename]');
+  await setVal('[data-form=rename] [name=name]', 'Е2Е етап 2');
+  await submit('[data-form=rename]');
+  await waitFor(`document.querySelector('[data-list=stages] .litem[data-name="Е2Е етап 2"]')`, 'перейменовано');
+  await click('[data-list=stages] .litem[data-name="Е2Е етап 2"] [data-act=item-toggle]');
+  await waitFor(`document.querySelector('[data-list=stages] .litem--off[data-name="Е2Е етап 2"]')`, 'вимкнено');
+  // keyboard reorder: the first stage goes one down
+  await ev(`document.querySelector('[data-list=stages] .litem [data-act=grip]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true})); true`);
+  await waitFor(`document.querySelectorAll('[data-list=stages] .litem')[1].getAttribute('data-name') === ${JSON.stringify(before[0])}`, 'порядок');
+  await sleep(400);
+  const lists = await api({ action: 'adminLists', token: await ev(`localStorage.getItem('postobrobka_dash_token')`) });
+  assert(lists.data.stages[1].name === before[0], 'порядок збережено на сервері');
+  const board = await api({ action: 'getBoard', token: await tokenOf('ivan') });
+  const names = (board.data.stageTypes || board.data.lists?.stages || []).map((x) => x.name || x);
+  assert(names.length && names.indexOf('Е2Е етап 2') < 0, 'вимкненого немає у виборі застосунку: ' + names.join(', '));
+  await shot('admin-lists');
+});
+
+const KEY = '2026-12/Д31';
+await step('замовлення: «схоже, забули завершити» → виправити кінець, пауза, перерахунок і журнал змін', async () => {
+  await fetch(BASE + '/__dev/reset?key=' + encodeURIComponent(KEY));
+  const st = await api({ action: 'start', token: await tokenOf('olena'), order_key: KEY, stage_type: 'Поклейка плівки', client_action_id: 'e2e-' + Date.now() });
+  assert(st.ok, 'старт: ' + JSON.stringify(st));
+  await logoutUi();
+  await login('admin', PASS);
+  await waitFor(`!document.getElementById('dash-view').hidden`, 'дашборд');
+  await ev(`location.hash = '#admin/orders'; true`);
+  await waitFor(`${amain('[data-form=find]')}`, 'пошук');
+  await setVal('[data-form=find] [name=q]', 'Д31');
+  await submit('[data-form=find]');
+  await waitFor(`${amain('.ostep')}`, 'етапи замовлення');
+  // the stage is 5 h long → warning
+  await click('[data-act=fix][data-key^="stage:"]');
+  const start5 = await kyivStr(Date.now() - 5 * 3600e3);
+  await setVal('[data-form=fix] [name=start]', start5);
+  await setVal('[data-form=fix] [name=reason]', 'е2е: почали раніше');
+  await submit('[data-form=fix]');
+  await waitFor(`${amain('.ostep--long')} && ${amain('.ostep--long')}.textContent.indexOf('схоже, забули завершити')>=0`, 'попередження про довгий етап');
+  await shot('admin-order-long');
+  // overlap/validation in the form: end before start
+  await click('.ostep--long [data-act=fix]');
+  await setVal('[data-form=fix] [name=end]', await kyivStr(Date.now() - 6 * 3600e3));
+  assert((await ev(`document.querySelector('[data-diff]').textContent`)).indexOf('пізніше') >= 0, 'було → стане бачить помилку');
+  const end = await kyivStr(Date.now() - 4 * 3600e3);
+  await setVal('[data-form=fix] [name=end]', end);
+  const diff = await ev(`document.querySelector('[data-diff]').textContent`);
+  assert(/Було 5 год.*стане1 год 00 хв/.test(diff), 'було → стане: ' + diff);
+  await setVal('[data-form=fix] [name=reason]', 'е2е: забув натиснути');
+  await submit('[data-form=fix]');
+  await waitFor(`document.querySelector('[data-form=fix] [data-err]:not([hidden])')`, 'потрібен вибір «що далі»');
+  await shot('admin-order-fix');
+  await ev(`document.querySelector('[data-form=fix] [name=then][value=pause]').click(); true`);
+  await submit('[data-form=fix]');
+  await waitFor(`!${amain('[data-form=fix]')} && ${amain('.ohead')}.textContent.indexOf('на паузі')>=0`, 'на паузі після виправлення');
+  const v = await api({ action: 'adminOrder', token: await ev(`localStorage.getItem('postobrobka_dash_token')`), order_key: KEY });
+  assert(!(await ev(`!!${amain('.ostep--long')}`)), 'попередження зникло: ' + JSON.stringify(v.data.stages.concat(v.data.pauses)));
+  assert(v.data.stages[0].work_sec === 3600 && v.data.order.state === 'paused', 'робота етапу = ' + v.data.stages[0].work_sec);
+  // reset with confirmation
+  await click('[data-act=reset]');
+  await setVal('[data-form=reset] [name=confirm]', 'Д30');
+  await submit('[data-form=reset]');
+  await waitFor(`document.querySelector('.areset [data-err]:not([hidden])')`, 'неправильне підтвердження');
+  await setVal('[data-form=reset] [name=confirm]', 'Д31');
+  await submit('[data-form=reset]');
+  await waitFor(`!${amain('.ohead')} && document.getElementById('a-flash').textContent.indexOf('Скинуто')>=0`, 'скинуто');
+});
+
+await step('журнал змін: записи адміна, фільтр за людиною', async () => {
+  await ev(`location.hash = '#admin/audit'; true`);
+  await waitFor(`${amain('#a-sec-audit .lrow:not(.lrow--head)')}`, 'журнал змін');
+  const all = await ev(`document.querySelector('#a-sec-audit').textContent`);
+  ['Додано людину', 'Виправлено час', 'Скинуто замовлення', 'Перейменовано етап', 'Причина: е2е: забув натиснути'].forEach((s) => assert(all.indexOf(s) >= 0, 'немає «' + s + '»'));
+  await ev(`document.querySelector('[data-form=audit] [name=login]').value = 'e2e_mgr'; true`);
+  await submit('[data-form=audit]');
+  await waitFor(`document.querySelector('#a-sec-audit').textContent.indexOf('Скинуто замовлення') < 0`, 'фільтр');
+  assert((await ev(`document.querySelector('#a-sec-audit').textContent`)).indexOf('Перейменовано етап') >= 0, 'дії e2e_mgr лишились');
+  await shot('admin-journals');
+});
+
+await step('параметри: збереження й перевірка значень', async () => {
+  await setVal('[data-form=params] [name=app_poll_seconds]', '5');
+  await submit('[data-form=params]');
+  await waitFor(`document.querySelector('[data-form=params] [data-err]:not([hidden])')`, 'відмова для 5 с');
+  await setVal('[data-form=params] [name=app_poll_seconds]', '45');
+  await submit('[data-form=params]');
+  await waitFor(`document.getElementById('a-flash').textContent.indexOf('Параметри збережено')>=0`, 'збережено');
+  const b = await api({ action: 'getBoard', token: await tokenOf('ivan') });
+  assert(b.data.pollSec === 45, 'pollSec у застосунку: ' + b.data.pollSec);
+});
+
+await step('вимкнена людина не входить і втрачає сесію', async () => {
+  const t = await tokenOf('e2e_mgr', 'NewPass-2026');
+  await ev(`location.hash = '#admin/people'; true`);
+  await waitFor(`document.querySelector('[data-act=edit-person][data-login=e2e_mgr]')`, 'люди');
+  await click('[data-act=edit-person][data-login=e2e_mgr]');
+  await click('[data-act=form-active]');
+  await submit('[data-form=person]');
+  await waitFor(`[].some.call(document.querySelectorAll('#a-main .prow--off'), function(r){return r.textContent.indexOf('e2e_mgr')>=0})`, 'вимкнено');
+  const r = await api({ action: 'getStats', token: t, from: '2026-12-01', to: '2026-12-31' });
+  assert(r.error === 'auth', 'сесію закрито: ' + JSON.stringify(r));
+  const l = await api({ action: 'login', login: 'e2e_mgr', password: 'NewPass-2026' });
+  assert(l.error, 'вхід заборонено');
+});
+
+await step('темна тема і телефон: адмінка без горизонтальної прокрутки сторінки', async () => {
+  await ev(`document.documentElement.setAttribute('data-theme','dark'); location.hash = '#admin/stages'; true`);
+  await waitFor(`${amain('.litem')}`, 'етапи');
+  await shot('admin-lists-dark');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await sleep(300);
+  assert(await ev(`document.documentElement.scrollWidth <= window.innerWidth + 1`), 'ширина ' + await ev(`document.documentElement.scrollWidth`));
+  await shot('admin-lists-phone', 390, 844);
+  await ev(`location.hash = '#admin/people'; true`);
+  await waitFor(`${amain('.prow')}`, 'люди');
+  assert(await ev(`document.documentElement.scrollWidth <= window.innerWidth + 1`), 'люди: ширина ' + await ev(`document.documentElement.scrollWidth`));
+  await shot('admin-people-phone', 390, 844);
+});
+
+await step('без помилок JavaScript у консолі', async () => {
+  const real = errors.filter((e) => !/Failed to load resource|ERR_|fonts\.g/.test(e));
+  assert(!real.length, real.join('\n   '));
+});
+
+console.log(failed ? `\n${failed} перевірок НЕ пройдено` : '\nУсі перевірки адмінки пройдено');
+ws.close();
+cleanup();
+process.exit(failed ? 1 : 0);
