@@ -1,0 +1,411 @@
+// dashboard.js — management dashboard: login, period, KPI, charts, orders table.
+// Read-only: data is loaded on open and when the period changes (one getStats call each time).
+(function () {
+  'use strict';
+
+  var THEME_KEY = 'postobrobka_theme'; // shared with the worker app
+  var ROLES = ['manager', 'admin'];
+
+  var $ = function (id) { return document.getElementById(id); };
+  var P0 = window.__PERIOD__;
+  var S = {
+    mode: 'month',
+    anchor: P0.today,     // any day inside the period
+    today: P0.today,      // Kyiv «today»; the server's value wins once known
+    stats: null,
+    sig: '',
+    seq: 0,               // late responses for an old period are dropped
+    openKey: null,        // expanded order row
+    retry: null
+  };
+
+  // ---------- Formatting ----------
+  function pad(n) { return String(n).padStart(2, '0'); }
+  /** «35 хв»; from one hour — «2 год 05 хв». */
+  function dur(sec) {
+    sec = Math.max(0, Math.round(sec || 0));
+    var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
+    if (!h && !m && sec > 0) return '< 1 хв';
+    return h ? h + ' год ' + pad(m) + ' хв' : m + ' хв';
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function times(n) {
+    var a = n % 10, b = n % 100;
+    return n + (a === 1 && b !== 11 ? ' раз' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? ' рази' : ' разів');
+  }
+  var MONTHS = ['січень', 'лютий', 'березень', 'квітень', 'травень', 'червень', 'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень'];
+  var MONTHS_GEN = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+  var TZ = (function () { try { new Intl.DateTimeFormat('uk', { timeZone: 'Europe/Kyiv' }); return 'Europe/Kyiv'; } catch (e) { return 'Europe/Kiev'; } })();
+  function kyiv(iso) {
+    var p = {};
+    new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date(iso)).forEach(function (x) { p[x.type] = x.value; });
+    return p;
+  }
+  function ddmm(ymd) { return ymd.slice(8, 10) + '.' + ymd.slice(5, 7); }
+  function stamp(iso) { var p = kyiv(iso); return p.day + '.' + p.month + ', ' + p.hour + ':' + p.minute; }
+  function span(a, b) {
+    var x = kyiv(a), y = kyiv(b);
+    var sameDay = x.day === y.day && x.month === y.month;
+    return x.day + '.' + x.month + ', ' + x.hour + ':' + x.minute + ' – ' + (sameDay ? '' : y.day + '.' + y.month + ', ') + y.hour + ':' + y.minute;
+  }
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+  // ---------- Dates (yyyy-MM-dd strings, calendar math in UTC) ----------
+  function parts(ymd) { return ymd.split('-').map(Number); }
+  function addDays(ymd, n) { var p = parts(ymd); return new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)).toISOString().slice(0, 10); }
+  function weekday(ymd) { var p = parts(ymd); var w = new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay(); return w === 0 ? 7 : w; }
+  function monthEnd(ymd) { var p = parts(ymd); return ymd.slice(0, 8) + pad(new Date(Date.UTC(p[0], p[1], 0)).getUTCDate()); }
+
+  /** {from, to} for a mode around the anchor day. Week = Monday–Sunday, month = calendar month. */
+  function range(mode, anchor) {
+    if (mode === 'day') return { from: anchor, to: anchor };
+    if (mode === 'week') { var mon = addDays(anchor, 1 - weekday(anchor)); return { from: mon, to: addDays(mon, 6) }; }
+    return { from: anchor.slice(0, 8) + '01', to: monthEnd(anchor) };
+  }
+  function shift(dir) {
+    if (S.mode === 'day') return addDays(S.anchor, dir);
+    if (S.mode === 'week') return addDays(S.anchor, 7 * dir);
+    var p = parts(S.anchor);
+    return new Date(Date.UTC(p[0], p[1] - 1 + dir, 1)).toISOString().slice(0, 10);
+  }
+  function label(mode, r) {
+    var a = parts(r.from), b = parts(r.to);
+    if (mode === 'month') return cap(MONTHS[a[1] - 1]) + ' ' + a[0];
+    if (mode === 'day') return a[2] + ' ' + MONTHS_GEN[a[1] - 1] + ' ' + a[0] + (r.from === S.today ? ', сьогодні' : '');
+    if (a[1] === b[1]) return a[2] + '–' + b[2] + ' ' + MONTHS_GEN[a[1] - 1] + ' ' + a[0];
+    return a[2] + ' ' + MONTHS_GEN[a[1] - 1] + (a[0] !== b[0] ? ' ' + a[0] : '') + ' – ' + b[2] + ' ' + MONTHS_GEN[b[1] - 1] + ' ' + b[0];
+  }
+  function periodWord(mode, r) {
+    if (mode === 'month') return 'за ' + MONTHS[parts(r.from)[1] - 1];
+    if (mode === 'week') return r.from <= S.today && S.today <= r.to ? 'за цей тиждень' : 'за тиждень';
+    return r.from === S.today ? 'за сьогодні' : 'за ' + ddmm(r.from);
+  }
+
+  // ---------- Theme ----------
+  function effectiveTheme() {
+    var t = document.documentElement.getAttribute('data-theme');
+    if (t) return t;
+    return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  function paintThemeIcon() {
+    var dark = effectiveTheme() === 'dark';
+    $('theme-icon').innerHTML = dark
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+    $('btn-theme').setAttribute('aria-label', dark ? 'Світла тема' : 'Темна тема');
+  }
+  function toggleTheme() {
+    var next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* ok */ }
+    paintThemeIcon();
+  }
+
+  // ---------- Login ----------
+  /** Pale «loading» state of the page. Always cleared when a load ends, is cancelled or data is shown. */
+  function busy(on) {
+    $('main').classList.toggle('is-loading', on);
+    $('main').setAttribute('aria-busy', on ? 'true' : 'false');
+  }
+
+  function showLogin(message, html) {
+    busy(false); // a cancelled load (logout, expired session) must not leave the page pale
+    $('dash-view').hidden = true;
+    $('login-view').hidden = false;
+    var e = $('login-error');
+    if (message) { if (html) e.innerHTML = message; else e.textContent = message; e.hidden = false; } else e.hidden = true;
+    setTimeout(function () { $('login-login').focus(); }, 0);
+  }
+  function showDash() {
+    $('login-view').hidden = true;
+    $('dash-view').hidden = false;
+  }
+  function setLoading(btn, on) { btn.disabled = on; btn.classList.toggle('is-loading', on); }
+
+  function noAccess() {
+    var url = window.APP_URL;
+    return 'Дашборд — для керівників. ' + (url ? '<a href="' + esc(url) + '">Відкрити застосунок працівника</a>' : '');
+  }
+
+  function onLoginSubmit(ev) {
+    ev.preventDefault();
+    var login = $('login-login').value.trim(), password = $('login-password').value;
+    var err = $('login-error'), btn = $('login-submit');
+    if (!login || !password) { err.textContent = 'Введіть логін і пароль'; err.hidden = false; return; }
+    err.hidden = true;
+    setLoading(btn, true);
+    var t0 = performance.now();
+    var r = range(S.mode, S.anchor);
+    Api.call('login', { login: login, password: password, with_board: false, with_stats: r }).then(function (d) {
+      if (ROLES.indexOf(d.role) < 0) {
+        Api.setToken(d.token);
+        Api.call('logout').catch(function () {});
+        Api.lockAndClear();
+        showLogin(noAccess(), true);
+        return;
+      }
+      Api.setToken(d.token);
+      $('login-password').value = '';
+      showDash();
+      S.seq++; // anything still in flight from before the login is stale now
+      busy(false);
+      if (d.stats) { setStats(d.stats, r); Api.perfMark('open:login', performance.now() - t0); } else load();
+    }).catch(function (e) {
+      err.textContent = e.code === 'network' ? 'Немає зв\'язку. Перевірте інтернет і спробуйте ще раз.' : e.message;
+      err.hidden = false;
+    }).then(function () { setLoading(btn, false); });
+  }
+
+  function logout() {
+    Api.call('logout').catch(function () {});
+    S.seq++;
+    Api.lockAndClear();
+    S.stats = null; S.sig = '';
+    showLogin();
+  }
+
+  // ---------- Data ----------
+  function showError(e) {
+    if (e.code === 'auth') { S.seq++; Api.lockAndClear(); S.stats = null; showLogin('Сесія закінчилась. Увійдіть знову.'); return; }
+    if (e.code === 'forbidden') { S.seq++; Api.lockAndClear(); showLogin(noAccess(), true); return; }
+    $('err-text').textContent = e.code === 'network' ? 'Немає зв\'язку. Дані не оновлено.' : e.message;
+    $('err-banner').hidden = false;
+  }
+
+  /** Loads the current period. promise — a request already in flight (from <head>). */
+  function load(promise) {
+    var r = range(S.mode, S.anchor);
+    var seq = ++S.seq;
+    busy(true);
+    S.retry = function () { load(); };
+    return (promise || Api.call('getStats', r)).then(function (d) {
+      if (seq !== S.seq) return;
+      $('err-banner').hidden = true;
+      setStats(d, r);
+    }, function (e) {
+      if (seq !== S.seq) return;
+      showError(e);
+    }).then(function () {
+      if (seq === S.seq) busy(false); // a newer load keeps the page pale until it ends
+    });
+  }
+
+  /** Signature without serverTime: an identical fresh answer does not redraw the page. */
+  function sig(d) { return JSON.stringify(d, function (k, v) { return k === 'serverTime' ? undefined : v; }); }
+
+  function setStats(d, r, cached) {
+    if (d.today) S.today = d.today;
+    if (!cached) Api.saveBoard(d, Date.now());
+    var s = sig(d);
+    if (S.stats && s === S.sig) return;
+    S.stats = d;
+    S.sig = s;
+    render(r);
+  }
+
+  // ---------- Render ----------
+  function render(r) {
+    var d = S.stats;
+    renderPeriod();
+    if (!d) return;
+    renderCounts(d, r || range(S.mode, S.anchor));
+    var k = d.kpi;
+    $('k-avg').textContent = k.donePeriod ? dur(k.avgWorkSec) : '—';
+    $('k-wait').textContent = k.donePeriod ? Math.round(k.waitShare * 100) + '%' : '—';
+    renderDays(d);
+    renderStages(d);
+    renderOrders(d);
+  }
+
+  function num(x) { return String(x).replace('.', ','); }
+
+  /**
+   * The first two cards never show the same figure twice:
+   * card 1 — always «today», note «yesterday» (or the week when «yesterday» is the chosen day);
+   * card 2 — the chosen period; for «Day» the chosen day, and when that is today — the daily average of its week.
+   */
+  function renderCounts(d, r) {
+    var k = d.kpi, yesterday = addDays(S.today, -1);
+    // Older server (before doneYesterday / dayAvgWeek): take «yesterday» from the chart when it is there, else «—».
+    if (k.doneYesterday == null) {
+      var yb = (d.byDay || []).filter(function (x) { return x.date === yesterday; })[0];
+      k.doneYesterday = yb ? yb.done : '—';
+    }
+    if (k.dayAvgWeek == null) k.dayAvgWeek = '—';
+    var wk = k.weekOfPeriod || {};
+    var thisWeek = wk.from && wk.from <= S.today && S.today <= wk.to;
+    var avgText = 'у середньому за день ' + (thisWeek ? 'цього' : 'того') + ' тижня';
+    var inWork = 'ще в роботі — ' + k.inProgress + ', на паузі — ' + k.paused;
+    var dayMode = S.mode === 'day', chosen = r.from;
+
+    $('k-today').textContent = k.doneToday;
+    $('k-today-sub').textContent = dayMode && chosen === yesterday ? 'за цей тиждень — ' + k.doneWeek : 'вчора — ' + k.doneYesterday;
+
+    if (dayMode && chosen === S.today) {
+      $('k-period-label').textContent = cap(avgText);
+      $('k-period').textContent = num(k.dayAvgWeek);
+      $('k-period-sub').textContent = inWork;
+    } else if (dayMode) {
+      $('k-period-label').textContent = 'Завершено ' + (chosen === yesterday ? 'вчора, ' : '') + ddmm(chosen);
+      $('k-period').textContent = k.donePeriod;
+      $('k-period-sub').textContent = avgText + ' — ' + num(k.dayAvgWeek);
+    } else {
+      $('k-period-label').textContent = 'Завершено ' + periodWord(S.mode, r);
+      $('k-period').textContent = k.donePeriod;
+      $('k-period-sub').textContent = inWork;
+    }
+  }
+
+  function renderPeriod() {
+    var r = range(S.mode, S.anchor);
+    $('period-label').textContent = label(S.mode, r);
+    $('next').disabled = range(S.mode, shift(1)).from > S.today; // no future periods
+    document.querySelectorAll('[data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-mode') === S.mode)); });
+  }
+
+  /** Bars: future days and weekends without completions are left out (as on the approved mockup). */
+  function renderDays(d) {
+    var sel = S.mode === 'day' ? d.period.to : '';
+    var days = d.byDay.filter(function (x) { return !x.future && (x.done > 0 || !x.weekend || x.date === sel); });
+    if (!days.length) { $('days').innerHTML = '<p class="empty">У цьому періоді ще немає днів.</p>'; return; }
+    var max = Math.max.apply(null, days.map(function (x) { return x.done; }).concat([1]));
+    $('days').innerHTML = days.map(function (x) {
+      var cls = 'bar' + (x.done ? '' : ' bar--zero') + (sel && x.date !== sel ? ' bar--dim' : '') + (x.date === sel ? ' bar--sel' : '');
+      var h = Math.round(x.done / max * 100);
+      return '<div class="' + cls + '" title="' + esc(ddmm(x.date) + ': завершено ' + x.done) + '">' +
+        '<span class="bar__n">' + x.done + '</span>' +
+        '<span class="bar__col" style="height:' + h + '%"></span>' +
+        '<span class="bar__d">' + ddmm(x.date) + '</span></div>';
+    }).join('');
+    // Narrow screens: the chart scrolls sideways — show the latest days first.
+    var wrap = $('days').parentNode;
+    wrap.scrollLeft = wrap.scrollWidth;
+  }
+
+  function renderStages(d) {
+    if (!d.byStage.length) { $('stages').innerHTML = '<p class="empty">Закритих етапів за цей період немає.</p>'; return; }
+    var max = Math.max.apply(null, d.byStage.map(function (x) { return x.avgSec; }).concat([1]));
+    $('stages').innerHTML = d.byStage.map(function (x) {
+      var tip = times(x.count) + ' · мін ' + dur(x.minSec) + ' · макс ' + dur(x.maxSec);
+      return '<div class="sbar" tabindex="0" aria-label="' + esc(x.type + ': у середньому ' + dur(x.avgSec) + ', ' + tip) + '">' +
+        '<div class="sbar__top"><span class="sbar__name">' + esc(x.type) + '</span><span class="sbar__val">' + dur(x.avgSec) + '</span></div>' +
+        '<div class="sbar__track"><div class="sbar__fill" style="width:' + Math.max(2, Math.round(x.avgSec / max * 100)) + '%"></div></div>' +
+        '<span class="sbar__tip" aria-hidden="true">' + esc(tip) + '</span></div>';
+    }).join('');
+  }
+
+  var CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function renderOrders(d) {
+    if (!d.orders.length) {
+      $('orders').innerHTML = '<p class="empty" style="padding:0 8px">За цей період завершених замовлень немає.</p>';
+      return;
+    }
+    if (!d.orders.some(function (o) { return o.order_key + '|' + o.finishedAt === S.openKey; })) S.openKey = null;
+    $('orders').innerHTML = d.orders.map(function (o, i) {
+      var key = o.order_key + '|' + o.finishedAt;
+      var open = key === S.openKey;
+      var total = o.workSec + o.waitSec;
+      var workPct = total ? Math.round(o.workSec / total * 1000) / 10 : 100;
+      return '<button type="button" class="orow" role="row" data-i="' + i + '" aria-expanded="' + open + '" aria-controls="od-' + i + '">' +
+        '<span class="c-chev" role="cell">' + CHEV + '</span>' +
+        '<span class="c-no" role="cell">' + esc(o.number) + '</span>' +
+        '<span class="c-client" role="cell">' + esc(o.client) + '</span>' +
+        '<span class="c-item" role="cell">' + esc(o.item) + '</span>' +
+        '<span class="c-num" role="cell">' + o.stages + '</span>' +
+        '<span class="ww" role="cell"><span class="ww__bar"><span class="ww__work" style="width:' + workPct + '%"></span><span class="ww__wait" style="width:' + (100 - workPct) + '%"></span></span>' +
+        '<span class="ww__label">' + dur(o.workSec) + ' / ' + (o.waitSec ? dur(o.waitSec) : '—') + '</span></span>' +
+        '<span class="c-total" role="cell">' + dur(total) + '</span>' +
+        '<span class="c-done" role="cell">' + stamp(o.finishedAt) + '</span>' +
+        '</button>' +
+        '<div class="odetail" id="od-' + i + '"' + (open ? '' : ' hidden') + '>' + (open ? detailHtml(o) : '') + '</div>';
+    }).join('');
+  }
+
+  function detailHtml(o) {
+    var tl = o.timeline || [];
+    var total = tl.reduce(function (s, x) { return s + x.sec; }, 0) || 1;
+    var strip = '<div class="strip" aria-hidden="true">' + tl.map(function (x) {
+      return '<span class="strip__seg' + (x.kind === 'pause' ? ' strip__seg--pause' : '') + '" style="flex:' + Math.max(x.sec, total / 400) + ' 1 0" title="' +
+        esc((x.kind === 'pause' ? 'Пауза: ' : x.seq + '. ') + x.name + ' — ' + dur(x.sec)) + '"></span>';
+    }).join('') + '</div>';
+    var steps = '<ol class="steps">' + tl.map(function (x) {
+      var pause = x.kind === 'pause';
+      var name = pause ? 'Пауза: ' + x.name.charAt(0).toLowerCase() + x.name.slice(1) : x.name + (x.part ? ' (продовження)' : '');
+      return '<li class="step' + (pause ? ' step--pause' : '') + '">' +
+        '<span class="step__mark" aria-hidden="true">' + (pause ? '‖' : x.seq) + '</span>' +
+        '<div class="step__body"><p class="step__name">' + (pause ? '' : '<span class="visually-hidden">Етап ' + x.seq + ': </span>') + esc(name) + '</p>' +
+        (x.comment ? '<p class="step__comment">' + esc(x.comment) + '</p>' : '') +
+        '<p class="step__time">' + span(x.from, x.to) + (x.worker ? ' · ' + esc(x.worker) : '') + '</p></div>' +
+        '<span class="step__dur">' + dur(x.sec) + '</span></li>';
+    }).join('') + '</ol>';
+    return tl.length ? strip + steps : '<p class="empty">Етапів не записано.</p>';
+  }
+
+  function onOrderClick(ev) {
+    var b = ev.target.closest('button.orow');
+    if (!b) return;
+    var o = S.stats.orders[Number(b.getAttribute('data-i'))];
+    var key = o.order_key + '|' + o.finishedAt;
+    S.openKey = S.openKey === key ? null : key; // one row at a time; a second click closes it
+    renderOrders(S.stats);
+    var again = document.querySelector('button.orow[data-i="' + b.getAttribute('data-i') + '"]');
+    if (again) again.focus();
+  }
+
+  // ---------- Period controls ----------
+  function setPeriod(mode, anchor) {
+    S.mode = mode;
+    S.anchor = anchor;
+    S.openKey = null;
+    renderPeriod();
+    load();
+  }
+
+  // ---------- Start ----------
+  function init() {
+    paintThemeIcon();
+    if (window.matchMedia) {
+      var mq = matchMedia('(prefers-color-scheme: dark)');
+      if (mq.addEventListener) mq.addEventListener('change', paintThemeIcon);
+    }
+    $('btn-theme').addEventListener('click', toggleTheme);
+    $('btn-logout').addEventListener('click', logout);
+    $('login-form').addEventListener('submit', onLoginSubmit);
+    $('err-retry').addEventListener('click', function () { $('err-banner').hidden = true; if (S.retry) S.retry(); });
+    $('prev').addEventListener('click', function () { setPeriod(S.mode, shift(-1)); });
+    $('next').addEventListener('click', function () { if (!$('next').disabled) setPeriod(S.mode, shift(1)); });
+    document.querySelectorAll('[data-mode]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var m = b.getAttribute('data-mode');
+        if (m === S.mode) return;
+        // Switching the length keeps today if it is inside the shown period, else the period start.
+        var r = range(S.mode, S.anchor);
+        setPeriod(m, r.from <= S.today && S.today <= r.to ? S.today : r.from);
+      });
+    });
+    $('orders').addEventListener('click', onOrderClick);
+    renderPeriod();
+
+    if (!window.API_URL) { showLogin('Не налаштовано адресу сервера (config.js).'); return; }
+    if (!Api.getToken()) { showLogin(); return; }
+    showDash();
+    var r = range(S.mode, S.anchor);
+    // 1) at once from memory, if it is the same period; 2) the fresh answer replaces it quietly.
+    var cached = Api.loadBoard();
+    if (cached && cached.board && cached.board.period && cached.board.period.from === r.from && cached.board.period.to === r.to) {
+      setStats(cached.board, r, true);
+      Api.perfMark('open:cache', performance.now());
+    }
+    var p = window.__STATS__ || Api.call('getStats', r);
+    window.__STATS__ = null;
+    load(p).then(function () { if (S.stats) Api.perfMark(cached ? 'open:fresh_after_cache' : 'open:fresh', performance.now()); });
+  }
+
+  init();
+})();
