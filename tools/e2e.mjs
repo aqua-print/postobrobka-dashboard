@@ -1,9 +1,9 @@
-// Dashboard checks in a real browser (separate headless Chromium over the DevTools Protocol; tools/browser.mjs).
+// Dashboard checks in a real browser (headless Firefox from Playwright; tools/browser.mjs).
 // Starts the local server of the worker app repository (Apps Script imitation, test data) that also serves this dashboard.
 // Needs both repositories side by side:  …/postobrobka-app  and  …/postobrobka-dashboard
-// Run: node tools/e2e.mjs        (APP_DIR=<path to postobrobka-app>, BROWSER=<Chromium; default: Playwright Chromium>, SHOTS=<folder for screenshots>)
+// Run: node tools/e2e.mjs        (APP_DIR=<path to postobrobka-app>, once: npm install && npx playwright install firefox, SHOTS=<folder for screenshots>)
 import { spawn } from 'node:child_process';
-import { launchBrowser } from './browser.mjs';
+import { openPage } from './browser.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,29 +25,17 @@ process.on('exit', cleanup);
 procs.push(spawn(process.execPath, [devServer], {
   env: { ...process.env, PORT: String(PORT), API_DELAY_MS: '300', DASH_DIR: path.join(here, '..', 'web') }, stdio: 'ignore'
 }));
-procs.push(launchBrowser({ port: DBG, prefix: 'pb-dash-e2e-' })); // separate Chromium, password manager off (tools/browser.mjs)
 
 async function waitHttp(url, tries = 150) {
   for (let i = 0; i < tries; i++) { try { const r = await fetch(url); if (r.ok) return r; } catch (e) { /* not ready */ } await sleep(100); }
   throw new Error('Не відповідає: ' + url);
 }
 await waitHttp(BASE + '/dashboard/');
-const page = (await (await waitHttp(`http://127.0.0.1:${DBG}/json/list`)).json()).find((t) => t.type === 'page');
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise((r) => ws.addEventListener('open', r, { once: true }));
-let msgId = 0;
-const pending = new Map(), errors = [];
-ws.addEventListener('message', (ev) => {
-  const m = JSON.parse(ev.data);
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value || a.description).join(' '));
-});
-const cdp = (method, params = {}) => new Promise((res, rej) => {
-  const id = ++msgId;
-  pending.set(id, (m) => (m.error ? rej(new Error(method + ': ' + m.error.message)) : res(m.result)));
-  ws.send(JSON.stringify({ id, method, params }));
-});
+const browserPage = await openPage({ touch: false }); // Firefox from Playwright (tools/browser.mjs); never Chromium or Edge
+procs.push(browserPage);
+const errors = browserPage.errors;
+const cdp = browserPage.cdp;
+const ws = { close: () => browserPage.close() };
 async function ev(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
   if (r.exceptionDetails) throw new Error('JS: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text) + '\n  у ' + expr.slice(0, 120));
@@ -333,6 +321,6 @@ await step('без помилок JavaScript у консолі', async () => {
 });
 
 console.log(failed ? `\n${failed} перевірок НЕ пройдено` : '\nУсі перевірки дашборда пройдено');
-ws.close();
+await ws.close();
 cleanup();
 process.exit(failed ? 1 : 0);

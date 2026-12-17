@@ -41,14 +41,15 @@
 
 - `node ../postobrobka-app/tools/dev-server.mjs` → <http://localhost:8787/dashboard/?as=boss>
   (тестові дані; логін `boss`, пароль `dev-pass-123` — лише для локального сервера).
-- `node tools/e2e.mjs` — перевірки в браузері (Chromium без вікна); `SHOTS=<папка>` — ще й знімки екрана.
-- **Браузер для перевірок** — окремий Chromium від Playwright, ніколи не системний Edge чи Chrome. Один раз:
-  `npx playwright install chromium`. Запускає його `tools/browser.mjs` (однаковий в обох репозиторіях): тимчасовий профіль,
-  вимкнені менеджер паролів і автозаповнення (`--password-store=basic`, `--disable-features=…`,
-  `credentials_enable_service=false`, `profile.password_manager_enabled=false`, `autofill.profile_enabled=false`),
-  після перевірки профіль видаляється. Системний браузер у `BROWSER=` відхиляється.
-  Причина: системний Edge без вікна на нашій формі входу перевіряв пароль Windows перед автозаповненням — у журналі
-  «Безпека» події 4625 (Logon Type 2, msedge.exe), потім 4740, і обліковий запис Windows блокувався.
+- `node tools/e2e.mjs` — перевірки в браузері (Firefox без вікна); `SHOTS=<папка>` — ще й знімки екрана.
+- **Браузер для перевірок** — Firefox від Playwright; Chromium, Edge і Chrome не використовуються взагалі. Один раз у папці
+  репозиторію: `npm install` (лише бібліотека Playwright для `tools/`; сайти й Apps Script npm не використовують) і
+  `npx playwright install firefox`. `tools/browser.mjs` (однаковий в обох репозиторіях) відкриває Firefox без вікна з новим
+  тимчасовим профілем, де вимкнено збереження, заповнення й генерацію паролів, автозаповнення форм, адрес і карток,
+  повторну перевірку через Windows, вхід Windows (NTLM/Negotiate) і сховище сертифікатів Windows.
+  Причина: Edge, а потім і Chromium від Playwright (навіть з вимкненим прапорцями менеджером паролів) на формі входу
+  зверталися до пароля Windows — у журналі «Безпека» 4625 (Logon Type 2, Advapi/Negotiate, msedge.exe / chrome.exe),
+  а одного разу 4740 і блокування облікового запису.
 - `node tools/e2e-admin.mjs` — перевірки вкладки «Налаштування» (доступ, люди, тимчасовий пароль, етапи,
   виправлення часу, журнал змін, параметри, телефон і темна тема).
 - Адмінка локально: <http://localhost:8787/dashboard/?as=admin#admin/people>.
