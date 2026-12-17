@@ -62,7 +62,9 @@ async function ev(expr) {
 async function waitFor(expr, what, ms = 8000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { if (await ev(`!!(${expr})`)) return; await sleep(80); }
-  throw new Error('Не дочекались: ' + what);
+  const st = await ev(`JSON.stringify({login: !document.getElementById('login-view').hidden, err: document.getElementById('login-error').textContent,
+    dash: !document.getElementById('dash-view').hidden, rows: document.querySelectorAll('button.orow').length, banner: document.getElementById('err-text').textContent})`).catch(() => '');
+  throw new Error('Не дочекались: ' + what + ' ' + st);
 }
 async function goto(q) {
   await cdp('Page.navigate', { url: BASE + '/dashboard/' + q });
@@ -185,14 +187,45 @@ await step('період: місяць ← → (майбутнього нема�
   assert((await text('#period-label')).endsWith(', сьогодні'), await text('#period-label'));
   assert((await ev(`document.querySelectorAll('.bar--sel').length`)) === 1, 'обраний день виділено');
   assert((await text('.bar--sel .bar__d')) === today.slice(8, 10) + '.' + today.slice(5, 7), 'виділено сьогодні');
-  assert((await text('#k-period-label')) === 'Завершено за сьогодні', await text('#k-period-label'));
-  assert((await text('#k-period')) === (await text('#k-today')), 'за день = сьогодні');
+  assert((await text('#k-period-label')) === 'У середньому за день цього тижня', 'обрано сьогодні → середнє тижня: ' + await text('#k-period-label'));
+  assert(/^\d+(,\d)?$/.test(await text('#k-period')), 'середнє: ' + await text('#k-period'));
+  assert((await text('#k-today-sub')).startsWith('вчора — '), await text('#k-today-sub'));
   await shot('03-day');
   await click('#prev');
   await waitFor(idle + ` && !document.getElementById('period-label').textContent.endsWith('сьогодні')`, 'вчора');
+  assert((await text('#k-period-label')).startsWith('Завершено вчора, '), await text('#k-period-label'));
+  assert((await text('#k-today-sub')).startsWith('за цей тиждень — '), 'вчора обрано → підпис першої — тиждень: ' + await text('#k-today-sub'));
+  assert((await text('#k-period-sub')).startsWith('у середньому за день цього тижня — '), await text('#k-period-sub'));
+  await click('#prev');
+  await waitFor(idle, 'позавчора');
+  assert((await text('#k-today-sub')).startsWith('вчора — ') && /^Завершено \d\d\.\d\d$/.test(await text('#k-period-label')), 'позавчора: ' + await text('#k-period-label'));
+  await click('#next');
+  await waitFor(idle, 'вчора');
   assert((await ev(`document.querySelectorAll('.bar__d')[document.querySelectorAll('.bar__d').length-1].textContent`)) === (await text('.bar--sel .bar__d')), 'виділено останній стовпчик');
   await click('[data-mode=month]');
   await waitFor(idle + ` && document.getElementById('period-label').textContent==='Грудень 2026'`, 'назад до місяця');
+});
+
+await step('картки: жодна величина не показується двічі (місяць, тиждень, день)', async () => {
+  // Same quantity = same label wording; compare the «what» of each number on the first two cards.
+  const what = async () => [await text('#k-today-sub'), await text('#k-period-label'), await text('#k-period-sub')];
+  const check = (w, mode) => {
+    const words = ['тиждень', 'вчора', 'сьогодні'];
+    for (const x of words) {
+      const n = w.filter((t) => t.toLowerCase().includes(x) && !t.includes('цього тижня') && !t.includes('того тижня')).length;
+      assert(n <= 1, mode + ': «' + x + '» двічі: ' + w.join(' | '));
+    }
+  };
+  for (const m of ['month', 'week', 'day']) {
+    await click('[data-mode=' + m + ']');
+    await waitFor(idle, m);
+    check(await what(), m);
+  }
+  await click('[data-mode=week]');
+  await waitFor(idle, 'тиждень');
+  assert((await text('#k-period-label')) === 'Завершено за цей тиждень' && (await text('#k-today-sub')).startsWith('вчора — '), 'тиждень: ' + (await what()).join(' | '));
+  await click('[data-mode=month]');
+  await waitFor(idle + ` && document.getElementById('period-label').textContent==='Грудень 2026'`, 'місяць');
 });
 
 await step('швидка зміна періоду: показується останній вибраний', async () => {
@@ -248,8 +281,42 @@ await step('сесія закінчилась → форма входу', async 
   assert(!(await ev(`localStorage.getItem('postobrobka_dash_board')`)), 'пам\'ять витерто');
 });
 
-await step('вийти → форма входу, вхід і пам\'ять витерто', async () => {
+const pageState = async () => JSON.parse(await ev(`JSON.stringify({cls: document.getElementById('main').className, busy: document.getElementById('main').getAttribute('aria-busy'),
+    op: getComputedStyle(document.getElementById('main')).opacity, login: !document.getElementById('login-view').hidden})`));
+
+await step('вихід → відмова працівнику → вхід керівника: сторінка активна, не бліда', async () => {
   await goto('?as=boss');
+  await waitFor(`!document.getElementById('dash-view').hidden && document.querySelectorAll('button.orow').length`, 'дашборд');
+  await waitFor(idle, 'дані');
+  await click('#btn-logout');
+  await waitFor(`!document.getElementById('login-view').hidden`, 'форма');
+  // The reported path: the page is reopened with the old (already revoked) login → «Сесія закінчилась».
+  await goto('?as=boss');
+  await waitFor(`!document.getElementById('login-view').hidden && document.getElementById('login-error').textContent.indexOf('Сесія')===0`, 'сесія закінчилась');
+  await login('ivan', 'dev-pass-123');
+  await waitFor(`!document.getElementById('login-error').hidden && document.getElementById('login-error').textContent.indexOf('для керівників')>=0 && !document.getElementById('login-submit').disabled`, 'відмова');
+  await login('boss', 'dev-pass-123');
+  await waitFor(`!document.getElementById('dash-view').hidden && document.querySelectorAll('button.orow').length`, 'дашборд після входу');
+  await sleep(1500);
+  const o = await pageState();
+  assert(o.cls === 'main' && o.busy === 'false' && o.op === '1' && !o.login, 'стан сторінки: ' + JSON.stringify(o));
+  // The same without reopening: logout → worker refused → manager.
+  await click('#btn-logout');
+  await waitFor(`!document.getElementById('login-view').hidden`, 'форма');
+  await login('ivan', 'dev-pass-123');
+  await waitFor(`!document.getElementById('login-error').hidden && document.getElementById('login-error').textContent.indexOf('для керівників')>=0 && !document.getElementById('login-submit').disabled`, 'відмова');
+  await login('boss', 'dev-pass-123');
+  await waitFor(`!document.getElementById('dash-view').hidden && document.querySelectorAll('button.orow').length`, 'дашборд після входу');
+  await sleep(800);
+  const o2 = await pageState();
+  assert(o2.cls === 'main' && o2.busy === 'false' && o2.op === '1', 'стан сторінки: ' + JSON.stringify(o2));
+  // interaction works: a row expands
+  await click('button.orow');
+  assert((await ev(`document.querySelectorAll('.odetail:not([hidden])').length`)) === 1, 'рядок розгортається');
+  await click('button.orow');
+});
+
+await step('вийти → форма входу, вхід і пам\'ять витерто', async () => {
   await waitFor(`!document.getElementById('dash-view').hidden && document.querySelectorAll('button.orow').length`, 'дашборд');
   await waitFor(idle, 'дані');
   await click('#btn-logout');

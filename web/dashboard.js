@@ -107,7 +107,14 @@
   }
 
   // ---------- Login ----------
+  /** Pale «loading» state of the page. Always cleared when a load ends, is cancelled or data is shown. */
+  function busy(on) {
+    $('main').classList.toggle('is-loading', on);
+    $('main').setAttribute('aria-busy', on ? 'true' : 'false');
+  }
+
   function showLogin(message, html) {
+    busy(false); // a cancelled load (logout, expired session) must not leave the page pale
     $('dash-view').hidden = true;
     $('login-view').hidden = false;
     var e = $('login-error');
@@ -145,6 +152,8 @@
       Api.setToken(d.token);
       $('login-password').value = '';
       showDash();
+      S.seq++; // anything still in flight from before the login is stale now
+      busy(false);
       if (d.stats) { setStats(d.stats, r); Api.perfMark('open:login', performance.now() - t0); } else load();
     }).catch(function (e) {
       err.textContent = e.code === 'network' ? 'Немає зв\'язку. Перевірте інтернет і спробуйте ще раз.' : e.message;
@@ -172,8 +181,7 @@
   function load(promise) {
     var r = range(S.mode, S.anchor);
     var seq = ++S.seq;
-    $('main').classList.add('is-loading');
-    $('main').setAttribute('aria-busy', 'true');
+    busy(true);
     S.retry = function () { load(); };
     return (promise || Api.call('getStats', r)).then(function (d) {
       if (seq !== S.seq) return;
@@ -183,9 +191,7 @@
       if (seq !== S.seq) return;
       showError(e);
     }).then(function () {
-      if (seq !== S.seq) return;
-      $('main').classList.remove('is-loading');
-      $('main').setAttribute('aria-busy', 'false');
+      if (seq === S.seq) busy(false); // a newer load keeps the page pale until it ends
     });
   }
 
@@ -207,17 +213,52 @@
     var d = S.stats;
     renderPeriod();
     if (!d) return;
+    renderCounts(d, r || range(S.mode, S.anchor));
     var k = d.kpi;
-    $('k-today').textContent = k.doneToday;
-    $('k-today-sub').textContent = 'за тиждень — ' + k.doneWeek;
-    $('k-period-label').textContent = 'Завершено ' + periodWord(S.mode, r || range(S.mode, S.anchor));
-    $('k-period').textContent = k.donePeriod;
-    $('k-period-sub').textContent = 'ще в роботі — ' + k.inProgress + ', на паузі — ' + k.paused;
     $('k-avg').textContent = k.donePeriod ? dur(k.avgWorkSec) : '—';
     $('k-wait').textContent = k.donePeriod ? Math.round(k.waitShare * 100) + '%' : '—';
     renderDays(d);
     renderStages(d);
     renderOrders(d);
+  }
+
+  function num(x) { return String(x).replace('.', ','); }
+
+  /**
+   * The first two cards never show the same figure twice:
+   * card 1 — always «today», note «yesterday» (or the week when «yesterday» is the chosen day);
+   * card 2 — the chosen period; for «Day» the chosen day, and when that is today — the daily average of its week.
+   */
+  function renderCounts(d, r) {
+    var k = d.kpi, yesterday = addDays(S.today, -1);
+    // Older server (before doneYesterday / dayAvgWeek): take «yesterday» from the chart when it is there, else «—».
+    if (k.doneYesterday == null) {
+      var yb = (d.byDay || []).filter(function (x) { return x.date === yesterday; })[0];
+      k.doneYesterday = yb ? yb.done : '—';
+    }
+    if (k.dayAvgWeek == null) k.dayAvgWeek = '—';
+    var wk = k.weekOfPeriod || {};
+    var thisWeek = wk.from && wk.from <= S.today && S.today <= wk.to;
+    var avgText = 'у середньому за день ' + (thisWeek ? 'цього' : 'того') + ' тижня';
+    var inWork = 'ще в роботі — ' + k.inProgress + ', на паузі — ' + k.paused;
+    var dayMode = S.mode === 'day', chosen = r.from;
+
+    $('k-today').textContent = k.doneToday;
+    $('k-today-sub').textContent = dayMode && chosen === yesterday ? 'за цей тиждень — ' + k.doneWeek : 'вчора — ' + k.doneYesterday;
+
+    if (dayMode && chosen === S.today) {
+      $('k-period-label').textContent = cap(avgText);
+      $('k-period').textContent = num(k.dayAvgWeek);
+      $('k-period-sub').textContent = inWork;
+    } else if (dayMode) {
+      $('k-period-label').textContent = 'Завершено ' + (chosen === yesterday ? 'вчора, ' : '') + ddmm(chosen);
+      $('k-period').textContent = k.donePeriod;
+      $('k-period-sub').textContent = avgText + ' — ' + num(k.dayAvgWeek);
+    } else {
+      $('k-period-label').textContent = 'Завершено ' + periodWord(S.mode, r);
+      $('k-period').textContent = k.donePeriod;
+      $('k-period-sub').textContent = inWork;
+    }
   }
 
   function renderPeriod() {
