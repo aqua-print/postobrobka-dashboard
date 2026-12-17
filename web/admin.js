@@ -18,13 +18,24 @@
   var ALIASES = { stages: 'lists', reasons: 'lists', custom: 'lists', other: 'lists',
     params: 'journals', settings: 'journals', audit: 'journals', log: 'journals' };
   /** Section inside the page to scroll to, for the old addresses. */
-  var ANCHORS = { reasons: 'reasons', custom: 'custom', other: 'custom', params: 'params', settings: 'params', audit: 'audit', log: 'audit' };
+  var ANCHORS = { reasons: 'reasons', custom: 'custom', other: 'other', params: 'params', settings: 'params', audit: 'audit', log: 'audit' };
   var ROLE_LABEL = { worker: 'Працівник — застосунок', manager: 'Менеджер — дашборд', admin: 'Адмін — усе' };
   var STATE_LABEL = { in_progress: 'в роботі', paused: 'на паузі', done: 'завершено' };
 
   var A = { section: '', page: '', people: null, me: '', form: null, pass: null, lists: null, renaming: null,
     journals: null, check: null, settings: null, audit: null, auditFilter: { from: '', to: '', login: '' },
-    found: null, order: null, fixing: null, resetting: false, seq: 0 };
+    found: null, order: null, fixing: null, resetting: false, seq: 0, colorFor: null };
+
+  // Stage palette (from the server, light value); the dark theme shows its own pair.
+  var PALETTE_ORDER = ['#12708C', '#4E9EB6', '#89C3D1', '#2F5F9E', '#7193C6', '#9DBBD9', '#2B4F6B', '#545C9C', '#3F7F6E', '#84B2A4']; // by family, as in the picker
+  function swatchStyle(hex) {
+    var p = (A.lists && A.lists.palette || []).filter(function (x) { return x.hex === hex; })[0];
+    return '--c:' + hex + ';--cd:' + (p ? p.dark : hex);
+  }
+  function colorName(hex) {
+    var p = (A.lists && A.lists.palette || []).filter(function (x) { return x.hex === hex; })[0];
+    return p ? p.name : hex;
+  }
 
   // ---------- Small helpers ----------
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -261,30 +272,72 @@
       '<p class="card__hint">' + (isStages ? 'Перетягніть, щоб змінити порядок у застосунку' : 'Вимкнене зникає зі списку вибору, історія лишається') + '</p>' +
       '<ul class="litems" data-list="' + kind + '">' + items.map(function (it, i) {
         var editing = A.renaming && A.renaming.kind === kind && A.renaming.name === it.name;
-        return '<li class="litem' + (it.active ? '' : ' litem--off') + '" draggable="true" data-name="' + esc(it.name) + '">' +
+        var picking = isStages && A.colorFor === it.name;
+        return '<li class="litem' + (it.active ? '' : ' litem--off') + (picking ? ' litem--pick' : '') + '" draggable="true" data-name="' + esc(it.name) + '">' +
           '<button type="button" class="litem__grip" data-act="grip" aria-label="Перемістити «' + esc(it.name) + '» (стрілки вгору / вниз)" title="Перетягніть або стрілки ↑ ↓">⋮⋮</button>' +
+          (isStages ? '<button type="button" class="swatch sc" data-act="color" style="' + swatchStyle(it.color) + '" aria-expanded="' + picking + '" aria-haspopup="true" ' +
+            'aria-label="Колір етапу «' + esc(it.name) + '»: ' + esc(colorName(it.color)) + '. Змінити" title="Колір: ' + esc(colorName(it.color)) + ' — змінити"></button>' : '') +
           (editing
             ? '<form class="litem__edit" data-form="rename"><input class="input input--sm" name="name" value="' + esc(it.name) + '" maxlength="80" aria-label="Нова назва">' +
               '<button type="submit" class="btn btn--primary btn--sm">Зберегти</button><button type="button" class="ctl ctl--small" data-act="cancel-rename">Скасувати</button>' +
               (it.uses ? '<span class="amuted small">назва зміниться і в історії (' + times(it.uses) + ')</span>' : '') + '</form>'
-            : '<span class="litem__name">' + esc(it.name) + '</span><span class="litem__uses">' + times(it.uses) + '</span>' +
-              '<button type="button" class="ctl ctl--icon ctl--small" data-act="rename" aria-label="Перейменувати «' + esc(it.name) + '»">✎</button>') +
-          toggle('data-act="item-toggle"', it.active, (it.active ? 'Вимкнути' : 'Увімкнути') + ' «' + it.name + '»') + '</li>';
+            : '<span class="litem__name">' + esc(it.name) + '</span><span class="litem__uses">' + times(it.uses) +
+              (it.fromOther ? ' <span class="amuted" title="Записи «Інше» з такою самою назвою, зараховані в цей етап">+ з «Інше» ' + it.fromOther + '</span>' : '') + '</span>' +
+              '<button type="button" class="ctl ctl--icon ctl--small" data-act="rename" aria-label="Перейменувати «' + esc(it.name) + '»">✎</button>' +
+              (isStages && !it.uses ? '<button type="button" class="ctl ctl--icon ctl--small" data-act="remove-item" aria-label="Видалити «' + esc(it.name) + '»" title="Видалити (етап ще ніде не використано' +
+                (it.fromOther ? '; записи «Інше» повернуться в «Інше»' : '') + ')">✕</button>' : '')) +
+          toggle('data-act="item-toggle"', it.active, (it.active ? 'Вимкнути' : 'Увімкнути') + ' «' + it.name + '»') +
+          (picking ? paletteHtml(it) : '') + '</li>';
       }).join('') + '</ul>' +
       '<form class="arow arow--tight aadd" data-form="add-item" data-kind="' + kind + '"><input class="input input--sm" name="name" maxlength="80" placeholder="' +
       (isStages ? 'Назва нового етапу' : 'Нова причина') + '" aria-label="' + (isStages ? 'Назва нового етапу' : 'Нова причина') + '">' +
       '<button type="submit" class="btn btn--primary btn--sm">Додати</button></form><p class="aerr" data-err hidden></p></section>';
   }
 
+  function paletteHtml(it) {
+    var used = {};
+    A.lists.stages.forEach(function (x) { if (x.name !== it.name) used[x.color] = x.name; });
+    return '<div class="palette" role="group" aria-label="Палітра для «' + esc(it.name) + '»"><p class="palette__hint">Палітра (крапка — колір уже зайнятий)</p>' +
+      (A.lists.colorColumn ? '' : '<p class="aerr">Щоб змінювати кольори, адміністратору треба запустити setup() — він додасть стовпець color у StageTypes.</p>') +
+      '<div class="palette__grid">' + PALETTE_ORDER.map(function (hex) {
+        var on = hex === it.color;
+        return '<button type="button" class="palette__c sc' + (on ? ' is-on' : '') + (used[hex] ? ' is-used' : '') + '" data-act="pick-color" data-color="' + hex + '" style="' + swatchStyle(hex) + '"' +
+          ' aria-pressed="' + on + '" aria-label="' + esc(colorName(hex)) + (used[hex] ? ' — у «' + esc(used[hex]) + '»' : '') + '" title="' + esc(colorName(hex)) + (used[hex] ? ' — у «' + esc(used[hex]) + '»' : '') + '"' +
+          (A.lists.colorColumn ? '' : ' disabled') + '></button>';
+      }).join('') + '</div></div>';
+  }
+
+  /** «Часто вписують в «Інше»» (за 30 днів): from the threshold — suggested, with a colour; a few more below it. */
+  function suggestHtml() {
+    var s = A.lists.otherSuggest || { items: [], min: 5 };
+    return '<section class="card" id="a-sec-other"><div class="acard__head"><div><h2 class="card__title">Часто вписують в «Інше»</h2>' +
+      '<p class="card__hint">За 30 днів. Пропонуються написи, що трапились ≥ ' + s.min + ' ' + plural(s.min, 'раз', 'рази', 'разів') + ' (поріг — у Параметрах)</p></div></div>' +
+      (s.items.length ? '<ul class="osug">' + s.items.map(function (x) {
+        var t = esc(x.text);
+        return '<li class="osug__item' + (x.suggest ? ' osug__item--on' : '') + '">' +
+          (x.suggest && x.color ? '<i class="swatch swatch--still sc" style="' + swatchStyle(x.color) + '" aria-hidden="true"></i>' : '') +
+          '<div class="osug__body"><p class="osug__text">' + t + '</p><p class="amuted small">' + x.count + ' ' + plural(x.count, 'раз', 'рази', 'разів') + ' · ' + D.dur(x.totalSec) +
+          (x.suggest && x.color ? ' · запропонований колір: ' + esc(colorName(x.color)) : '') + '</p></div>' +
+          '<button type="button" class="' + (x.suggest ? 'btn btn--primary btn--sm' : 'linkbtn') + '" data-act="promote-stage" data-text="' + t + '"' + (x.color ? ' data-color="' + x.color + '"' : '') + '>' +
+          (x.suggest ? '+ Додати як етап' : 'Додати як етап') + '</button></li>';
+      }).join('') + '</ul>' : '<p class="amuted">Поки нічого: за 30 днів «Інше» вписували рідше ніж двічі на один напис.</p>') +
+      '<p class="card__hint">Колір — перший вільний з палітри, його можна змінити. Після додавання етап з\'являється у списку працівника; старі записи «Інше» з таким текстом рахуються в новий етап (самі записи не змінюються: перейменуйте чи видаліть етап — вони знову будуть «Інше»).</p>' +
+      '<p class="aerr" data-err hidden></p></section>';
+  }
+  function plural(n, one, few, many) {
+    var a = n % 10, b = n % 100;
+    return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+  }
+
   function listsHtml() {
     var c = A.lists.custom || [];
-    return '<div class="alists">' + listCard('stages') + '<div class="acol">' + listCard('reasons') +
-      '<section class="card" id="a-sec-custom"><h2 class="card__title">Вписані вручну («Інше»)</h2>' +
-      '<p class="card__hint">Часто повторюване варто додати до списку</p>' +
+    return '<div class="alists"><div class="acol">' + listCard('stages') + suggestHtml() + '</div><div class="acol">' + listCard('reasons') +
+      '<section class="card" id="a-sec-custom"><h2 class="card__title">Причини, вписані вручну («Інше»)</h2>' +
+      '<p class="card__hint">Часто повторюване варто додати до списку причин</p>' +
       (c.length ? '<ul class="customs">' + c.map(function (x) {
         return '<li class="custom"><span class="custom__text">' + esc(x.text) + '</span><span class="amuted small">' + times(x.count) + ' · ' + (x.kind === 'stages' ? 'етап' : 'пауза') + '</span>' +
           '<button type="button" class="ctl ctl--small" data-act="promote" data-kind="' + x.kind + '" data-text="' + esc(x.text) + '">' + (x.kind === 'stages' ? '+ До етапів' : '+ До причин') + '</button></li>';
-      }).join('') + '</ul>' : '<p class="amuted">Поки нічого — «Інше» ніхто не вписував.</p>') +
+      }).join('') + '</ul>' : '<p class="amuted">Поки нічого — причину «Інше» ніхто не вписував.</p>') +
       '</section></div></div>';
   }
 
@@ -381,6 +434,7 @@
     return '<section class="card" id="a-sec-params"><h2 class="card__title">Параметри</h2><form data-form="params" novalidate><div class="agrid2">' +
       num('long_stage_warn_hours', 'Попереджати про довгий етап, год', 1, 24) + num('session_hours', 'Вхід діє, днів', 1, 90) +
       num('app_poll_seconds', 'Автооновлення застосунку, с', 10, 300) +
+      num('other_suggest_min', 'Пропонувати «Інше» як етап, від разів', 1, 50) +
       '<label class="field"><span class="field__label">Часовий пояс <span class="amuted small">(назва IANA, напр. Europe/Kyiv)</span></span>' +
       '<input class="input input--sm" name="timezone" value="' + esc(v.timezone) + '" spellcheck="false" autocapitalize="none"></label></div>' +
       '<div class="arow">' + toggle('data-act="param-writeback"', !!v.write_back_enabled, 'Ставити «Виконано» в журнал при завершенні') +
@@ -592,6 +646,39 @@
       listCall({ kind: ul.getAttribute('data-list'), op: 'toggle', name: li.getAttribute('data-name'), active: b.getAttribute('aria-checked') !== 'true' }, null, b.closest('.card'));
       return;
     }
+    if (act === 'color') {
+      var nm = li.getAttribute('data-name');
+      A.colorFor = A.colorFor === nm ? null : nm;
+      render();
+      var pick = root.querySelector(A.colorFor ? '.palette [aria-pressed=true]' : '.litem[data-name="' + (window.CSS && CSS.escape ? CSS.escape(nm) : nm) + '"] [data-act=color]');
+      if (pick) pick.focus();
+      return;
+    }
+    if (act === 'pick-color') {
+      var who = li.getAttribute('data-name'), color = b.getAttribute('data-color');
+      listCall({ kind: 'stages', op: 'color', name: who, color: color }, null, b.closest('.card')).then(function (d) {
+        if (d) { A.colorFor = null; render(); flash('Колір «' + who + '»: ' + colorName(color) + '. Записано в «Журнал змін».', 'ok'); }
+      });
+      return;
+    }
+    if (act === 'remove-item') {
+      var rn = li.getAttribute('data-name');
+      if (!window.confirm('Видалити етап «' + rn + '»? Записи «Інше» з такою назвою знову рахуватимуться як «Інше».')) return;
+      listCall({ kind: 'stages', op: 'remove', name: rn }, b, b.closest('.card')).then(function (d) {
+        if (d) flash('Етап «' + rn + '» видалено. Записано в «Журнал змін».', 'ok');
+      });
+      return;
+    }
+    if (act === 'promote-stage') {
+      var text = b.getAttribute('data-text');
+      call('adminPromote', { kind: 'stages', text: text, color: b.getAttribute('data-color') || '' }, b).then(function (d) {
+        A.lists = d; A.renaming = null; A.colorFor = text; render();
+        flash('«' + text + '» додано як етап — він уже у списку працівника; записи «Інше» з таким текстом рахуються в нього. Колір можна змінити нижче.', 'ok');
+        var pc = root.querySelector('.palette [aria-pressed=true]');
+        if (pc) pc.focus();
+      }, function (e) { if (!D.fatal(e)) { var box = b.closest('.card').querySelector('[data-err]'); box.textContent = errText(e); box.hidden = false; } });
+      return;
+    }
     if (act === 'promote') {
       var kind = b.getAttribute('data-kind'), text = b.getAttribute('data-text');
       listCall({ kind: kind, text: text }, b, b.closest('.card')).then(function (d) {
@@ -670,7 +757,8 @@
       return;
     }
     if (ev.key === 'Escape') {
-      if (A.renaming) { A.renaming = null; render(); }
+      if (A.colorFor) { var cf = A.colorFor; A.colorFor = null; render(); var sw = root.querySelector('.litem[data-name="' + (window.CSS && CSS.escape ? CSS.escape(cf) : cf) + '"] [data-act=color]'); if (sw) sw.focus(); }
+      else if (A.renaming) { A.renaming = null; render(); }
       else if (A.fixing) { A.fixing = null; render(); }
     }
   }
@@ -725,6 +813,7 @@
         long_stage_warn_hours: f.long_stage_warn_hours.value.trim(),
         session_hours: f.session_hours.value.trim(),
         app_poll_seconds: f.app_poll_seconds.value.trim(),
+        other_suggest_min: f.other_suggest_min.value.trim(),
         timezone: f.timezone.value.trim(),
         write_back_enabled: f.querySelector('[data-act=param-writeback]').getAttribute('aria-checked') === 'true'
       };
@@ -790,7 +879,7 @@
     open: open,
     /** After logout / another login: forget everything loaded. */
     reset: function () {
-      A.people = A.lists = A.journals = A.settings = A.audit = A.order = A.found = A.form = A.pass = A.check = A.fixing = A.renaming = A.qtyFix = null;
+      A.people = A.lists = A.journals = A.settings = A.audit = A.order = A.found = A.form = A.pass = A.check = A.fixing = A.renaming = A.qtyFix = A.colorFor = null;
       A.page = ''; A.section = ''; A.q = ''; A.resetting = false; A.seq++;
       root.innerHTML = '';
     }

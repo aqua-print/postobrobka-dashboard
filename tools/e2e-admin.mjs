@@ -58,6 +58,12 @@ const text = (sel) => ev(`(document.querySelector(${JSON.stringify(sel)})||{}).t
 const idle = `!document.getElementById('main').classList.contains('is-loading')`;
 const calls = async (reset) => (await fetch(BASE + '/__dev/calls' + (reset ? '?reset=1' : ''))).json();
 const setDelay = (ms) => fetch(BASE + '/__dev/delay?ms=' + ms);
+/** A close-up of one block (for comparing with the mock-up). */
+async function shotEl(name, sel) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await browserPage.page.locator(sel).first().screenshot({ path: path.join(SHOTS, name + '.png') });
+}
 async function shot(name, width = 1440, height = 1300) {
   if (!SHOTS) return;
   await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
@@ -159,7 +165,7 @@ await step('адмін додає менеджера з доступом; той
 await step('меню: 4 пункти; старі адреси ведуть на об\'єднані сторінки', async () => {
   const items = await ev(`[].map.call(document.querySelectorAll('.anav__item'), function(a){return a.textContent}).join('|')`);
   assert(items === 'Люди|Етапи / причини паузи|Замовлення|Журнали і параметри', 'пункти: ' + items);
-  const cases = [['stages', 'lists', '#a-sec-stages'], ['reasons', 'lists', '#a-sec-reasons'], ['custom', 'lists', '#a-sec-custom'],
+  const cases = [['stages', 'lists', '#a-sec-stages'], ['reasons', 'lists', '#a-sec-reasons'], ['custom', 'lists', '#a-sec-custom'], ['other', 'lists', '#a-sec-other'],
     ['params', 'journals', '#a-sec-params'], ['audit', 'journals', '#a-sec-audit'], ['log', 'journals', '#a-sec-audit'], ['journals', 'journals', '#a-sec-journals']];
   for (const [old, page, sec] of cases) {
     await ev(`location.hash = '#admin/${old}'; true`);
@@ -378,8 +384,74 @@ await step('демо-дані: жовта стрічка на обох вкла�
   await waitFor(`!document.getElementById('dash-view').hidden && !document.getElementById('demo-banner').hidden`, 'огляд знову');
   await ev(`location.hash = '#admin/lists'; true`);
   await waitFor(`${adminView} && !document.getElementById('demo-banner').hidden && document.getElementById('demo-banner').offsetHeight > 0`, 'стрічка в налаштуваннях');
-  await waitFor(`(document.querySelector('#a-sec-custom') || {textContent: ''}).textContent.indexOf('Пакування') >= 0`, '«Вписані вручну» з демо');
+  await waitFor(`document.querySelectorAll('#a-sec-other .osug__item').length >= 3`, '«Часто вписують в «Інше»» з демо');
+  const tok = await ev(`localStorage.getItem('postobrobka_dash_token')`);
+  const ls0 = (await api({ action: 'adminLists', token: tok })).data;
+  const taken = ls0.stages.map((x) => x.color);
+  const free = ls0.palette.filter((p) => taken.indexOf(p.hex) < 0);
+  assert(free.length >= 2, 'вільні кольори: ' + JSON.stringify(free));
+  const sug = await ev(`[].map.call(document.querySelectorAll('#a-sec-other .osug__item'), function(li){return (li.classList.contains('osug__item--on') ? 'ON ' : '') + li.querySelector('.osug__text').textContent + ' | ' + li.querySelector('.amuted').textContent})`);
+  assert(sug[0] === 'ON Монтаж кріплень | 7 разів · ' + sug[0].split(' · ')[1] + ' · запропонований колір: ' + free[0].name &&
+    sug[1].indexOf('ON Пакування | 5 разів') === 0 && sug[1].endsWith('запропонований колір: ' + free[1].name) &&
+    sug.some((x) => x.indexOf('Фарбування торців | 4 рази') === 0), 'пропозиції: ' + sug.join(' / '));
+  await shotEl('admin-other-suggest', '#a-sec-other');
+  // Palette: 10 colours, the taken ones with a dot, the current one marked; a pick is logged.
+  await click('.litem[data-name="Поклейка плівки"] [data-act=color]');
+  await waitFor(`document.querySelectorAll('.palette .palette__c').length === 10`, 'палітра');
+  const pal = await ev(`({on: document.querySelector('.palette .is-on').getAttribute('data-color'), used: document.querySelectorAll('.palette .is-used').length})`);
+  assert(pal.on === '#12708C' && pal.used >= 6, 'палітра: ' + JSON.stringify(pal));
+  await shot('admin-palette');
+  await shotEl('admin-palette-close', '#a-sec-stages');
+  await click('.palette [data-color="#2B4F6B"]');
+  await waitFor(`!document.querySelector('.palette') && document.getElementById('a-flash').textContent.indexOf('Колір «Поклейка плівки»: темний сланцевий')>=0`, 'колір змінено');
+  let au = (await api({ action: 'adminAudit', token: tok })).data.rows.filter((r) => r.action === 'Змінено колір етапу')[0];
+  assert(au && au.before === 'бірюзовий #12708C' && au.after === 'темний сланцевий #2B4F6B', 'журнал змін: ' + JSON.stringify(au));
+  let st = (await api({ action: 'getStats', token: tok, from: '2026-12-01', to: '2026-12-31' })).data;
+  assert(st.stageColors['Поклейка плівки'] === '#2B4F6B', 'дашборд отримує новий колір');
+  await click('.litem[data-name="Поклейка плівки"] [data-act=color]');
+  await click('.palette [data-color="#12708C"]');
+  await waitFor(`!document.querySelector('.palette') && document.getElementById('a-flash').textContent.indexOf('бірюзовий')>=0`, 'колір назад');
+  // Threshold: 51 refused, 4 → «Фарбування торців» is suggested too; back to 5.
+  let r = await api({ action: 'adminSettingsSave', token: tok, values: { other_suggest_min: 51 } });
+  assert(!r.ok && /від 1 до 50/.test(r.message), 'поріг 51: ' + JSON.stringify(r));
+  r = await api({ action: 'adminSettingsSave', token: tok, values: { other_suggest_min: 4 } });
+  assert(r.ok, 'поріг 4');
+  let ls = (await api({ action: 'adminLists', token: tok })).data;
+  assert(ls.otherSuggest.items.some((x) => x.text === 'Фарбування торців' && x.suggest), 'з порогом 4 — «Фарбування торців» пропонується');
+  await api({ action: 'adminSettingsSave', token: tok, values: { other_suggest_min: 5 } });
+  // «Додати як етап»: a new stage with the suggested colour, the «Інше» records count in it; delete → «Інше» again.
+  await ev(`location.hash = '#admin/journals'; true`);
+  await waitFor(`document.querySelector('#a-sec-params')`, 'параметри');
+  await ev(`location.hash = '#admin/lists'; true`);
+  await waitFor(`document.querySelector('#a-sec-other [data-act=promote-stage][data-text="Монтаж кріплень"]')`, 'кнопка');
+  await click('#a-sec-other [data-act=promote-stage][data-text="Монтаж кріплень"]');
+  await waitFor(`document.querySelector('.litem[data-name="Монтаж кріплень"]') && document.querySelector('.palette') && document.getElementById('a-flash').textContent.indexOf('додано як етап')>=0`, 'етап додано, палітра відкрита');
+  const li = await ev(`(function(){var l=document.querySelector('.litem[data-name="Монтаж кріплень"]'); return l.querySelector('.litem__uses').textContent + '|' + getComputedStyle(l.querySelector('[data-act=color]')).backgroundColor;})()`);
+  const rgb = 'rgb(' + [1, 3, 5].map((i) => parseInt(free[0].hex.slice(i, i + 2), 16)).join(', ') + ')';
+  assert(li === '0 разів + з «Інше» 7|' + rgb, 'новий етап: ' + li + ' (чекали ' + rgb + ')');
+  assert(!(await ev(`!!document.querySelector('#a-sec-other [data-text="Монтаж кріплень"]')`)), 'більше не пропонується');
+  await shot('admin-promoted');
+  const ib = (await api({ action: 'getBoard', token: await tokenOf('ivan') })).data;
+  assert(ib.stageTypes.indexOf('Монтаж кріплень') >= 0, 'етап у списку працівника');
+  st = (await api({ action: 'getStats', token: tok, from: '2026-12-01', to: '2026-12-31' })).data;
+  const mk = st.byStage.filter((x) => x.type === 'Монтаж кріплень')[0];
+  assert(mk && mk.count === 7 && mk.color === free[0].hex && !st.byStage.filter((x) => x.type === 'Інше')[0].other.some((o) => /монтаж/i.test(o.text)), '«Час по етапах»: Монтаж кріплень окремо: ' + JSON.stringify(mk));
+  au = (await api({ action: 'adminAudit', token: tok })).data.rows.filter((x) => x.action === 'Додано етап з «Інше»')[0];
+  assert(au && au.after.indexOf('зараховано: 7') >= 0, 'журнал змін: ' + JSON.stringify(au));
+  await ev(`window.confirm = function(){ return true; }; true`);
+  await click('.litem[data-name="Монтаж кріплень"] [data-act=remove-item]');
+  await waitFor(`!document.querySelector('.litem[data-name="Монтаж кріплень"]') && document.querySelector('#a-sec-other [data-text="Монтаж кріплень"]')`, 'видалено — знову пропонується');
+  st = (await api({ action: 'getStats', token: tok, from: '2026-12-01', to: '2026-12-31' })).data;
+  assert(st.byStage.filter((x) => x.type === 'Інше')[0].other.some((o) => o.text === 'Монтаж кріплень' && o.count === 7), 'після видалення — знову «Інше»');
   await shot('admin-demo-lists');
+  await click('#btn-theme');
+  await shot('admin-demo-lists-dark');
+  await click('.litem[data-name="Нарізання конструкції"] [data-act=color]');
+  await shotEl('admin-palette-dark', '#a-sec-stages');
+  await shot('admin-demo-lists-phone', 390, 2400);
+  await ev(`document.querySelector('.palette .is-on').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); true`);
+  await waitFor(`!document.querySelector('.palette')`, 'Esc закриває палітру');
+  await click('#btn-theme');
   const board = (await api({ action: 'getBoard', token: await tokenOf('ivan') })).data;
   assert(!/Д9[0-3]\d/.test(JSON.stringify(board)), 'getBoard без демо');
   const cleared = await (await fetch(BASE + '/__dev/demo?on=0')).json();

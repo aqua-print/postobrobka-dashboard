@@ -58,6 +58,12 @@ const text = (sel) => ev(`(document.querySelector(${JSON.stringify(sel)})||{}).t
 const idle = `!document.getElementById('main').classList.contains('is-loading')`;
 const calls = async (reset) => (await fetch(BASE + '/__dev/calls' + (reset ? '?reset=1' : ''))).json();
 const setDelay = (ms) => fetch(BASE + '/__dev/delay?ms=' + ms);
+/** A close-up of one block (for comparing with the mock-up). */
+async function shotEl(name, sel) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await browserPage.page.locator(sel).first().screenshot({ path: path.join(SHOTS, name + '.png') });
+}
 async function shot(name, width = 1440, height = 1300) {
   if (!SHOTS) return;
   await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
@@ -236,8 +242,8 @@ await step('рядок таблиці: розгортання з етапами 
   const steps = await ev(`[].map.call(document.querySelectorAll('.odetail:not([hidden]) .step'), function(s){return s.querySelector('.step__mark').textContent+' '+s.querySelector('.step__name').textContent.replace(/^Етап \\d+: /,'')+' = '+s.querySelector('.step__dur').textContent})`);
   assert(steps.length === 6, 'кроків 6 (етап 3 поділено паузою): ' + steps.join(' | '));
   assert(steps[3].startsWith('‖ Пауза: сохне клей = 1 год 45 хв'), 'пауза: ' + steps[3]);
-  assert((await ev(`document.querySelectorAll('.odetail:not([hidden]) .strip__seg').length`)) === 6, 'смуга з 6 відрізків');
-  assert((await ev(`document.querySelectorAll('.odetail:not([hidden]) .strip__seg--pause').length`)) === 1, 'одна пауза на смузі');
+  assert((await ev(`document.querySelectorAll('.odetail:not([hidden]) .tl__seg').length`)) === 6, 'смуга з 6 відрізків');
+  assert((await ev(`document.querySelectorAll('.odetail:not([hidden]) .tl__seg.sc--pause').length`)) === 1, 'одна пауза на смузі');
   assert((await text('.odetail:not([hidden])')).includes('з двох боків'), 'коментар етапу');
   assert(/\d\d\.\d\d, \d\d:\d\d – \d\d:\d\d/.test(await text('.odetail:not([hidden]) .step__time')), 'дата і час: ' + await text('.odetail:not([hidden]) .step__time'));
   await shot('02-row-open');
@@ -248,10 +254,11 @@ await step('рядок таблиці: розгортання з етапами 
   assert((await ev(`document.querySelectorAll('.odetail:not([hidden])').length`)) === 0, 'повторний клік згортає');
 });
 
-await step('середній час етапу: підказка з кількістю, мін і макс', async () => {
+await step('час по етапах: підказка з кількістю, середнім, мін і макс', async () => {
   await ev(`document.querySelector('.sbar').focus(); true`);
   const tip = await ev(`getComputedStyle(document.querySelector('.sbar__tip')).display + ' ' + document.querySelector('.sbar__tip').textContent`);
-  assert(/^block \d+ (раз|рази|разів) · мін .+ · макс .+$/.test(tip), tip);
+  assert(/^block \d+ (раз|рази|разів) · у середньому .+ · мін .+ · макс .+$/.test(tip), tip);
+  assert((await text('#h-stages')) === 'Час по етапах', 'заголовок');
 });
 
 await step('період: місяць ← → (майбутнього немає), тиждень, день', async () => {
@@ -400,8 +407,81 @@ await step('штуки: у «Зараз у роботі» «X/Y шт (Z%)» зі
   const q = steps.filter((s) => s.startsWith('Q:'));
   assert(q.join('|') === 'Q:Готово +4 → 4/10 шт|Q:Готово +6 → 10/10 шт', 'відмітки: ' + steps.join(' | '));
   assert(steps[steps.length - 1].startsWith('Q:') || steps.indexOf(q[0]) > 0, 'між етапами: ' + steps.join(' | '));
-  assert((await ev(`document.querySelectorAll('.odetail:not([hidden]) .strip__seg').length`)) === steps.length - q.length, 'у смужці часу лише етапи й паузи');
+  assert((await ev(`document.querySelectorAll('.odetail:not([hidden]) .tl__seg').length`)) === steps.length - q.length, 'у смужці часу лише етапи й паузи');
+  const marks = await ev(`[].map.call(document.querySelectorAll('.odetail:not([hidden]) .tl__mark'), function(m){return m.textContent + '@' + m.style.left})`);
+  assert(marks.length === 2 && marks[0].indexOf('+4@') === 0 && marks[1].indexOf('+6@') === 0 && parseFloat(marks[0].split('@')[1]) < parseFloat(marks[1].split('@')[1]), 'рамочки «+N» над смужкою по порядку: ' + marks.join(', '));
   await shot('09-order-qty', 1440, 1300);
+  await shotEl('09b-timeline', '.odetail:not([hidden]) .tl');
+});
+
+await step('кольори етапів: один колір скрізь, легенда лише з видимих, «Інше» з розбивкою (часто, об\'єднання, ще N), стан згортання пам\'ятається; темна тема', async () => {
+  const seeded = await (await fetch(BASE + '/__dev/demo?on=1')).json();
+  assert(seeded.Orders > 25, 'демо: ' + JSON.stringify(seeded));
+  await ev(`localStorage.removeItem('postobrobka_dash_other_open'); localStorage.setItem('postobrobka_theme', 'light'); true`);
+  await goto('');
+  await waitFor(`!document.getElementById('dash-view').hidden && ${idle} && document.querySelector('#other-toggle') && document.querySelectorAll('button.orow').length > 20`, 'огляд з демо');
+  // The same type has one colour in the stage block, the legend, the mini strips and the steps.
+  const col = (sel) => ev(`(function(){var e=document.querySelector(${JSON.stringify(sel)}); return e ? getComputedStyle(e).backgroundColor : 'немає ' + ${JSON.stringify(sel)};})()`);
+  const tFilm = 'rgb(18, 112, 140)';
+  const sbFilm = await ev(`(function(){var r=[].filter.call(document.querySelectorAll('#stages .sbar'), function(x){return x.querySelector('.sbar__name').textContent==='Поклейка плівки'})[0]; return getComputedStyle(r.querySelector('.sbar__sw')).backgroundColor + '|' + getComputedStyle(r.querySelector('.sbar__fill')).backgroundColor;})()`);
+  assert(sbFilm === tFilm + '|' + tFilm, '«Час по етапах»: ' + sbFilm);
+  const lg = await ev(`[].map.call(document.querySelectorAll('#legend .legend__item'), function(x){var s=x.querySelector('.legend__sw'); return x.textContent + '=' + (s ? getComputedStyle(s).backgroundColor : '')})`);
+  assert(lg.indexOf('Поклейка плівки=' + tFilm) >= 0 && lg.slice(-3).map((x) => x.split('=')[0]).join('|') === 'Інше|Пауза|+NГотово частину', 'легенда: ' + lg.join(' · '));
+  const shown = await ev(`(function(){var s={}; [].forEach.call(document.querySelectorAll('.mstrip__seg'), function(x){ s[(x.getAttribute('title')||'').split(' · ')[0].replace(/^Інше: .*/, 'Інше').replace(/^Пауза: .*/, 'Пауза')] = 1; }); return Object.keys(s);})()`);
+  assert(lg.slice(0, -3).every((x) => shown.indexOf(x.split('=')[0]) >= 0), 'у легенді лише етапи, що є в рядках: ' + lg.join(' · ') + ' / ' + shown.join(', '));
+  const mini = await ev(`(function(){var x=[].filter.call(document.querySelectorAll('.mstrip__seg'), function(e){return (e.title||'').indexOf('Поклейка плівки ·')===0})[0]; return getComputedStyle(x).backgroundColor;})()`);
+  assert(mini === tFilm, 'міні-смужка: ' + mini);
+  const oth = await ev(`(function(){var x=[].filter.call(document.querySelectorAll('.mstrip__seg'), function(e){return (e.title||'').indexOf('Інше: ')===0})[0]; return x ? x.title + '|' + getComputedStyle(x).backgroundImage.slice(0, 25) : 'немає';})()`);
+  assert(/^Інше: .+ · .+ · .+\|repeating-linear-gradient/.test(oth), '«Інше» — сіре зі штрихуванням, підказка з текстом, часом і працівником: ' + oth);
+  const pz = await ev(`(function(){var x=document.querySelector('.mstrip__seg.sc--pause'); return x ? x.title + '|' + getComputedStyle(x).backgroundColor : 'немає';})()`);
+  assert(/^Пауза: .+ · .+\|rgb\(224, 138, 46\)$/.test(pz), 'пауза — помаранчева, з причиною й тривалістю: ' + pz);
+  // «Інше»: expanded by default, top 5 by time, «часто» from 5, case and spaces merged.
+  assert((await ev(`document.getElementById('other-toggle').getAttribute('aria-expanded')`)) === 'true', 'розгорнуто');
+  const rows = await ev(`[].map.call(document.querySelectorAll('#other-list .olist__row'), function(r){return r.querySelector('.olist__name').textContent + ' ' + r.querySelector('.olist__n').textContent + (r.querySelector('.olist__often') ? ' часто' : '')})`);
+  assert(rows.length <= 5 && rows.indexOf('Монтаж кріплень ×7 часто') >= 0 && rows.indexOf('Пакування ×5 часто') >= 0 && rows.indexOf('Фарбування торців ×4') >= 0, 'написи: ' + rows.join(' | '));
+  const secs = await ev(`[].map.call(document.querySelectorAll('#other-list .olist__row'), function(r){return r.title})`);
+  assert(secs.length >= 3, 'є підказки');
+  if (await ev(`!!document.getElementById('other-more')`)) {
+    const more = await text('#other-more');
+    assert(/^▾ Показати всі \d+ запис(и|ів)? \(ще \d+ різн(ий|і|их)\)$/.test(more), 'кнопка: ' + more);
+    await click('#other-more');
+    await waitFor(`document.querySelectorAll('#other-list .olist__row').length > 5`, 'усі написи');
+    const all = await ev(`[].map.call(document.querySelectorAll('#other-list .olist__row'), function(r){return r.querySelector('.olist__name').textContent + ' ' + r.querySelector('.olist__n').textContent})`);
+    assert(all.filter((x) => /^свердління отворів/i.test(x)).length === 1 && all.some((x) => /^свердління отворів ×2$/i.test(x)), '«свердління отворів» різного регістру — один рядок: ' + all.join(' | '));
+  }
+  await shot('10-stage-colors', 1440, 2300);
+  await shotEl('10b-stages', '#stages');
+  await shotEl('10c-legend', '.orders');
+  await click('#other-toggle');
+  await waitFor(`document.getElementById('other-list').hidden`, 'згорнуто');
+  await goto('');
+  await waitFor(`!document.getElementById('dash-view').hidden && ${idle} && document.querySelector('#other-toggle')`, 'після оновлення');
+  assert((await ev(`document.getElementById('other-toggle').getAttribute('aria-expanded') === 'false' && document.getElementById('other-list').hidden`)), 'згорнутий стан запам\'ятався');
+  await click('#other-toggle');
+  // An order with «Інше», a pause and marks: the timeline in the expanded row.
+  await ev(`(function(){var b=[].filter.call(document.querySelectorAll('button.orow'), function(x){var s=x.querySelectorAll('.mstrip__seg'); return [].some.call(s, function(e){return e.classList.contains('sc--other')}) && [].some.call(s, function(e){return e.classList.contains('sc--pause')})})[0]
+    || [].filter.call(document.querySelectorAll('button.orow'), function(x){return x.querySelector('.mstrip__seg.sc--other')})[0]; b.click(); return true;})()`);
+  await waitFor(`document.querySelector('.odetail:not([hidden]) .tl__seg')`, 'таймлайн');
+  const ax = await ev(`[].map.call(document.querySelectorAll('.odetail:not([hidden]) .tl__tick'), function(t){return t.textContent})`);
+  assert(ax.length === 7 && ax.every((x) => /^\d\d:\d\d/.test(x)), 'вісь часу: ' + ax.join(' '));
+  const stepC = await ev(`(function(){var m=[].filter.call(document.querySelectorAll('.odetail:not([hidden]) .step'), function(s){return s.querySelector('.step__name').textContent.indexOf('Поклейка плівки')>=0})[0]; return m ? getComputedStyle(m.querySelector('.step__mark')).backgroundColor : '';})()`);
+  assert(!stepC || stepC === tFilm, 'номер етапу в кольорі етапу: ' + stepC);
+  await shot('11-order-colors', 1440, 1400);
+  await shotEl('11b-timeline', '.odetail:not([hidden])');
+  await ev(`localStorage.setItem('postobrobka_theme', 'dark'); true`);
+  await goto('');
+  await waitFor(`!document.getElementById('dash-view').hidden && ${idle} && document.querySelector('#other-toggle')`, 'темна тема');
+  const dk = await ev(`(function(){var r=[].filter.call(document.querySelectorAll('#stages .sbar'), function(x){var n=x.querySelector('.sbar__name'); return n && n.textContent==='Поклейка плівки'})[0]; return getComputedStyle(r.querySelector('.sbar__fill')).backgroundColor;})()`);
+  assert(dk === 'rgb(43, 179, 221)', 'темна тема — свій відтінок: ' + dk);
+  await shot('12-stage-colors-dark', 1440, 2300);
+  await ev(`(function(){var b=[].filter.call(document.querySelectorAll('button.orow'), function(x){return x.querySelector('.mstrip__seg.sc--other')})[0]; b.click(); return true;})()`);
+  await waitFor(`document.querySelector('.odetail:not([hidden]) .tl__seg')`, 'таймлайн у темній');
+  await shot('13-order-colors-dark', 1440, 1400);
+  await shotEl('13b-timeline-dark', '.odetail:not([hidden])');
+  await shotEl('12b-stages-dark', '#stages');
+  await shot('14-stage-colors-phone', 390, 2600);
+  await ev(`localStorage.setItem('postobrobka_theme', 'light'); true`);
+  await fetch(BASE + '/__dev/demo?on=0');
 });
 
 await step('сесія закінчилась → форма входу', async () => {

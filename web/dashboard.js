@@ -300,6 +300,7 @@
     renderNow(d);
     renderDays(d);
     renderStages(d);
+    renderLegend(d);
     renderOrders(d);
   }
 
@@ -467,16 +468,95 @@
     resizeTimer = setTimeout(function () { if ($('days').querySelector('.bar')) alignDays(); }, 150);
   });
 
+  // ---------- Stage colours ----------
+  // The server gives the light-theme colour of every stage type; the dark one comes from this map (CSS picks).
+  var OTHER = 'Інше';
+  var DARK_OF = { '#12708C': '#2BB3DD', '#4E9EB6': '#86D0E6', '#2F5F9E': '#5B8FD6', '#7193C6': '#9DB8E4', '#545C9C': '#9095DA',
+    '#3F7F6E': '#5FB39C', '#84B2A4': '#A6D4C6', '#2B4F6B': '#4F7C9E', '#9DBBD9': '#B9CDE6', '#89C3D1': '#B3E2EC' };
+  function colorOf(type) { return type && type !== OTHER && S.stats && S.stats.stageColors ? S.stats.stageColors[type] || '' : ''; }
+  /** class + style for a coloured mark of a stage type («Інше» — grey hatched). */
+  function paint(type) {
+    var c = colorOf(type);
+    return c ? { cls: 'sc', style: '--c:' + c + ';--cd:' + (DARK_OF[c] || c) } : { cls: 'sc sc--other', style: '' };
+  }
+  function attrs(p, extra) { return ' class="' + p.cls + (extra ? ' ' + extra : '') + '"' + (p.style ? ' style="' + p.style + (p.more || '') + '"' : (p.more ? ' style="' + p.more + '"' : '')); }
+  function segTitle(x) {
+    if (x.kind === 'pause') return 'Пауза: ' + x.name + ' · ' + dur(x.sec);
+    return (x.type === OTHER ? 'Інше: ' + x.name : x.name) + ' · ' + dur(x.sec) + (x.worker ? ' · ' + x.worker : '');
+  }
+  function segPaint(x) { return x.kind === 'pause' ? { cls: 'sc sc--pause', style: '' } : paint(x.type || x.name); }
+
+  /** Legend over the orders: the stage types in the shown orders (list order) + Інше, Пауза, «+N». */
+  function renderLegend(d) {
+    var seen = {};
+    d.orders.forEach(function (o) { (o.timeline || []).forEach(function (x) { if (x.kind === 'stage') seen[x.type || x.name] = true; }); });
+    var names = Object.keys(d.stageColors || {}).filter(function (n) { return seen[n]; });
+    $('legend').innerHTML = names.map(function (n) {
+      return '<span class="legend__item"><i' + attrs(paint(n), 'legend__sw') + '></i>' + esc(n) + '</span>';
+    }).join('') +
+      '<span class="legend__item"><i class="sc sc--other legend__sw"></i>Інше</span>' +
+      '<span class="legend__item"><i class="sc sc--pause legend__sw"></i>Пауза</span>' +
+      '<span class="legend__item"><i class="legend__n">+N</i>Готово частину</span>';
+  }
+
+  // ---------- «Час по етапах» ----------
+  var OTHER_FIRST = 5;
+  var OTHER_OPEN_KEY = (window.STORAGE_PREFIX || 'postobrobka_dash') + '_other_open';
+  function otherOpen() { try { return localStorage.getItem(OTHER_OPEN_KEY) !== '0'; } catch (e) { return true; } }
+
   function renderStages(d) {
     if (!d.byStage.length) { $('stages').innerHTML = '<p class="empty">Закритих етапів за цей період немає.</p>'; return; }
-    var max = Math.max.apply(null, d.byStage.map(function (x) { return x.avgSec; }).concat([1]));
+    d.byStage.forEach(function (x) { if (x.totalSec == null) x.totalSec = (x.avgSec || 0) * (x.count || 0); }); // an answer saved before the update
+    var max = Math.max.apply(null, d.byStage.map(function (x) { return x.totalSec; }).concat([1]));
+    var w = function (sec) { return Math.max(2, Math.round(sec / max * 100)); };
+    var hasOther = false;
     $('stages').innerHTML = d.byStage.map(function (x) {
-      var tip = times(x.count) + ' · мін ' + dur(x.minSec) + ' · макс ' + dur(x.maxSec);
-      return '<div class="sbar" tabindex="0" aria-label="' + esc(x.type + ': у середньому ' + dur(x.avgSec) + ', ' + tip) + '">' +
-        '<div class="sbar__top"><span class="sbar__name">' + esc(x.type) + '</span><span class="sbar__val">' + dur(x.avgSec) + '</span></div>' +
-        '<div class="sbar__track"><div class="sbar__fill" style="width:' + Math.max(2, Math.round(x.avgSec / max * 100)) + '%"></div></div>' +
-        '<span class="sbar__tip" aria-hidden="true">' + esc(tip) + '</span></div>';
-    }).join('');
+      var tip = times(x.count) + ' · у середньому ' + dur(x.avgSec) + ' · мін ' + dur(x.minSec) + ' · макс ' + dur(x.maxSec);
+      var p = paint(x.type);
+      if (x.type !== OTHER) {
+        return '<div class="sbar" tabindex="0" aria-label="' + esc(x.type + ': разом ' + dur(x.totalSec) + ', ' + tip) + '">' +
+          '<i' + attrs(p, 'sbar__sw') + '></i><span class="sbar__name">' + esc(x.type) + '</span>' +
+          '<span class="sbar__track"><span' + attrs({ cls: p.cls, style: p.style, more: ';width:' + w(x.totalSec) + '%' }, 'sbar__fill') + '></span></span>' +
+          '<span class="sbar__val">' + dur(x.totalSec) + '</span>' +
+          '<span class="sbar__tip" aria-hidden="true">' + esc(tip) + '</span></div>';
+      }
+      hasOther = true;
+      var open = otherOpen(), list = x.other || [], all = S.otherAll;
+      var shown = all ? list : list.slice(0, OTHER_FIRST);
+      var subMax = Math.max.apply(null, list.map(function (o) { return o.totalSec; }).concat([1]));
+      return '<div class="sbar sbar--other">' +
+        '<button type="button" class="sbar__btn" id="other-toggle" aria-expanded="' + open + '" aria-controls="other-list">' +
+        '<i class="sc sc--other sbar__sw"></i><span class="sbar__name"><b>Інше</b> <span class="sbar__cnt">' + recs(x.count) + '</span> <span class="sbar__chev" aria-hidden="true">▾</span></span>' +
+        '<span class="sbar__track"><span class="sc sc--other sbar__fill" style="width:' + w(x.totalSec) + '%"></span></span>' +
+        '<span class="sbar__val">' + dur(x.totalSec) + '</span></button>' +
+        '<div class="olist" id="other-list"' + (open ? '' : ' hidden') + '>' + shown.map(function (o) {
+          return '<div class="olist__row" title="' + esc(o.text + ': ' + times(o.count) + ', разом ' + dur(o.totalSec)) + '">' +
+            '<span class="olist__text"><span class="olist__name">' + esc(o.text) + '</span> <span class="olist__n">×' + o.count + '</span>' +
+            (o.frequent ? ' <span class="olist__often">часто</span>' : '') + '</span>' +
+            '<span class="olist__track"><span class="olist__fill" style="width:' + Math.max(3, Math.round(o.totalSec / subMax * 100)) + '%"></span></span>' +
+            '<span class="olist__val">' + dur(o.totalSec) + '</span></div>';
+        }).join('') +
+        (list.length > OTHER_FIRST ? '<button type="button" class="olist__more" id="other-more" aria-expanded="' + !!all + '">' +
+          (all ? '▴ Показати перші ' + OTHER_FIRST : '▾ Показати всі ' + recs(x.count) + ' (ще ' + (list.length - OTHER_FIRST) + ' ' + plural(list.length - OTHER_FIRST, 'різний', 'різні', 'різних') + ')') + '</button>' : '') +
+        '</div></div>';
+    }).join('') + (hasOther ? '<p class="card__hint stage-note">Схожі написи «Інше» об\'єднуються без урахування регістру й пробілів. Сортування за часом.</p>' : '');
+  }
+  function plural(n, one, few, many) {
+    var a = n % 10, b = n % 100;
+    return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+  }
+  function recs(n) { return n + ' ' + plural(n, 'запис', 'записи', 'записів'); }
+  function onStagesClick(ev) {
+    if (ev.target.closest('#other-toggle')) {
+      var open = !otherOpen();
+      try { localStorage.setItem(OTHER_OPEN_KEY, open ? '1' : '0'); } catch (e) { /* без пам'яті */ }
+      renderStages(S.stats);
+      $('other-toggle').focus();
+    } else if (ev.target.closest('#other-more')) {
+      S.otherAll = !S.otherAll;
+      renderStages(S.stats);
+      $('other-more').focus();
+    }
   }
 
   var CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -491,14 +571,13 @@
       var key = o.order_key + '|' + o.finishedAt;
       var open = key === S.openKey;
       var total = o.workSec + o.waitSec;
-      var workPct = total ? Math.round(o.workSec / total * 1000) / 10 : 100;
       return '<button type="button" class="orow" role="row" data-i="' + i + '" aria-expanded="' + open + '" aria-controls="od-' + i + '">' +
         '<span class="c-chev" role="cell">' + CHEV + '</span>' +
         '<span class="c-no" role="cell">' + esc(o.number) + '</span>' +
         '<span class="c-client" role="cell">' + esc(o.client) + '</span>' +
         '<span class="c-item" role="cell">' + esc(o.item) + '</span>' +
         '<span class="c-num" role="cell">' + o.stages + '</span>' +
-        '<span class="ww" role="cell"><span class="ww__bar"><span class="ww__work" style="width:' + workPct + '%"></span><span class="ww__wait" style="width:' + (100 - workPct) + '%"></span></span>' +
+        '<span class="ww" role="cell">' + miniStrip(o) +
         '<span class="ww__label">' + dur(o.workSec) + ' / ' + (o.waitSec ? dur(o.waitSec) : '—') + '</span></span>' +
         '<span class="c-total" role="cell">' + dur(total) + '</span>' +
         '<span class="c-done" role="cell">' + stamp(o.finishedAt) + '</span>' +
@@ -507,13 +586,78 @@
     }).join('');
   }
 
+  /**
+   * Stages and pauses laid out on one line by their duration (gaps between them, e.g. nights, are left out);
+   * a short piece still gets a visible width. pos(iso) — where a moment falls on that line, 0…1.
+   */
+  function layout(tl, minShare) {
+    var segs = tl.filter(function (x) { return x.kind !== 'progress'; });
+    var total = segs.reduce(function (s, x) { return s + x.sec; }, 0) || 1;
+    var ws = segs.map(function (x) { return Math.max(x.sec, total * minShare); });
+    var sum = ws.reduce(function (s, x) { return s + x; }, 0) || 1;
+    var at = 0;
+    var out = segs.map(function (x, i) { var r = { x: x, left: at / sum, width: ws[i] / sum }; at += ws[i]; return r; });
+    function pos(iso) {
+      var t = Date.parse(iso);
+      for (var i = 0; i < out.length; i++) {
+        var a = Date.parse(out[i].x.from), b = Date.parse(out[i].x.to);
+        if (t <= b || i === out.length - 1) return t <= a ? out[i].left : out[i].left + out[i].width * Math.min(1, (t - a) / Math.max(1, b - a));
+      }
+      return 0;
+    }
+    /** The moment at a point of the line (for the time axis). */
+    function timeAt(f) {
+      for (var i = 0; i < out.length; i++) {
+        if (f <= out[i].left + out[i].width || i === out.length - 1) {
+          var a = Date.parse(out[i].x.from), b = Date.parse(out[i].x.to);
+          return new Date(a + (b - a) * Math.max(0, Math.min(1, (f - out[i].left) / (out[i].width || 1)))).toISOString();
+        }
+      }
+      return null;
+    }
+    return { segs: out, pos: pos, timeAt: timeAt };
+  }
+  function pct(f) { return (Math.round(f * 10000) / 100) + '%'; }
+  function segHtml(r, cls) {
+    var p = segPaint(r.x);
+    return '<span class="' + cls + ' ' + p.cls + (r.x.open ? ' is-now' : '') + '" style="' + (p.style ? p.style + ';' : '') +
+      'left:' + pct(r.left) + ';width:' + pct(r.width) + '" title="' + esc(segTitle(r.x)) + '"></span>';
+  }
+  function miniStrip(o) {
+    var L = layout(o.timeline || [], 0.012);
+    return '<span class="mstrip" aria-hidden="true">' + L.segs.map(function (r) { return segHtml(r, 'mstrip__seg'); }).join('') + '</span>';
+  }
+
   function detailHtml(o) {
     var tl = o.timeline || [];
-    var total = tl.reduce(function (s, x) { return s + x.sec; }, 0) || 1;
-    var strip = '<div class="strip" aria-hidden="true">' + tl.filter(function (x) { return x.kind !== 'progress'; }).map(function (x) {
-      return '<span class="strip__seg' + (x.kind === 'pause' ? ' strip__seg--pause' : '') + '" style="flex:' + Math.max(x.sec, total / 400) + ' 1 0" title="' +
-        esc((x.kind === 'pause' ? 'Пауза: ' : x.seq + '. ') + x.name + ' — ' + dur(x.sec)) + '"></span>';
-    }).join('') + '</div>';
+    var L = layout(tl, 0.006);
+    var prevAt = -1, prevUp = true, anyUp = false;
+    var marks = tl.filter(function (x) { return x.kind === 'progress'; }).map(function (x) {
+      var label = x.delta > 0 ? '+' + x.delta : x.delta < 0 ? '−' + (-x.delta) : '=' + x.qtyTotal;
+      var title = (x.delta ? (x.delta > 0 ? 'Готово +' + x.delta : 'Виправлено −' + (-x.delta)) : 'Усього змінено') + ' → ' + x.totalAfter + '/' + x.qtyTotal +
+        ' шт · ' + stamp(x.from) + (x.worker ? ' · ' + x.worker : '') + (x.note ? ' · ' + x.note : '');
+      var at = L.pos(x.from);
+      // Marks close to each other: every second one goes a row higher, so the labels do not cover each other.
+      var up = prevAt >= 0 && at - prevAt < 0.06 && !prevUp;
+      prevAt = at; prevUp = up; anyUp = anyUp || up;
+      return '<span class="tl__mark' + (up ? ' tl__mark--up' : '') + (x.delta < 0 ? ' tl__mark--minus' : '') + (at < 0.03 ? ' tl__mark--start' : at > 0.97 ? ' tl__mark--end' : '') + '" style="left:' + pct(at) + '" title="' + esc(title) + '"><b>' + label + '</b></span>';
+    }).join('');
+    var ticks = '';
+    if (L.segs.length) {
+      var N = 6;
+      for (var k = 0; k <= N; k++) {
+        var iso = L.timeAt(k / N), p = iso ? kyiv(iso) : null;
+        var last = k === N && L.segs[L.segs.length - 1].x.open;
+        ticks += '<span class="tl__tick" style="left:' + pct(k / N) + '">' + (p ? p.hour + ':' + p.minute : '') + (last ? ' · зараз' : '') + '</span>';
+      }
+    }
+    var days = L.segs.length && kyiv(L.segs[0].x.from).day !== kyiv(L.segs[L.segs.length - 1].x.to).day;
+    var qty = o.qtyTotal ? '<div class="tl__qty"><b>' + o.qtyDone + '/' + o.qtyTotal + ' шт</b><span class="tl__qbar"><span style="width:' +
+      Math.min(100, Math.round(o.qtyDone / o.qtyTotal * 100)) + '%"></span></span><span class="amuted">' + Math.round(o.qtyDone / o.qtyTotal * 100) + '%</span></div>' : '';
+    var strip = '<div class="tl' + (marks ? ' tl--marks' : '') + (anyUp ? ' tl--marks2' : '') + '" aria-hidden="true">' + marks +
+      '<div class="tl__bar">' + L.segs.map(function (r) { return segHtml(r, 'tl__seg'); }).join('') + '</div>' +
+      '<div class="tl__axis">' + ticks + '</div>' +
+      (days ? '<p class="tl__note">Лише час етапів і пауз — перерви між ними (ніч, вихідні) не показано.</p>' : '') + qty + '</div>';
     var steps = '<ol class="steps">' + tl.map(function (x) {
       if (x.kind === 'progress') {
         // A mark of pieces done: a point in time between the stages.
@@ -527,8 +671,9 @@
       }
       var pause = x.kind === 'pause';
       var name = pause ? 'Пауза: ' + x.name.charAt(0).toLowerCase() + x.name.slice(1) : x.name + (x.part ? ' (продовження)' : '');
+      var mp = pause ? null : paint(x.type || x.name);
       return '<li class="step' + (pause ? ' step--pause' : '') + '">' +
-        '<span class="step__mark" aria-hidden="true">' + (pause ? '‖' : x.seq) + '</span>' +
+        '<span' + (pause ? ' class="step__mark"' : attrs(mp, 'step__mark step__mark--c')) + ' aria-hidden="true">' + (pause ? '‖' : x.seq) + '</span>' +
         '<div class="step__body"><p class="step__name">' + (pause ? '' : '<span class="visually-hidden">Етап ' + x.seq + ': </span>') + esc(name) + '</p>' +
         (x.comment ? '<p class="step__comment">' + esc(x.comment) + '</p>' : '') +
         '<p class="step__time">' + span(x.from, x.to) + (x.worker ? ' · ' + esc(x.worker) : '') + '</p></div>' +
@@ -560,6 +705,7 @@
   }
 
   function setPeriod(mode, anchor) {
+    S.otherAll = false;
     S.mode = mode;
     S.anchor = anchor;
     S.openKey = null;
@@ -590,6 +736,7 @@
       });
     });
     $('orders').addEventListener('click', onOrderClick);
+    $('stages').addEventListener('click', onStagesClick);
     paintNowOpen(nowOpen());
     $('now-toggle').addEventListener('click', toggleNow);
     $('now-more').addEventListener('click', function () { S.nowAll = !S.nowAll; if (S.stats) renderNow(S.stats); });
