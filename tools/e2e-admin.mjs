@@ -288,6 +288,12 @@ await step('параметри: збереження й перевірка зн�
   await submit('[data-form=params]');
   await waitFor(`document.querySelector('[data-form=params] [data-err]:not([hidden])')`, 'відмова для 5 с');
   await setVal('[data-form=params] [name=app_poll_seconds]', '45');
+  await setVal('[data-form=params] [name=timezone]', 'Mars/Base');
+  await submit('[data-form=params]');
+  await waitFor(`((document.querySelector('[data-form=params] [data-err]:not([hidden])')||{}).textContent||'').indexOf('не часовий пояс')>=0`, 'відмова для Mars/Base');
+  const tz = (await api({ action: 'adminSettings', token: await ev(`localStorage.getItem('postobrobka_dash_token')`) })).data.values;
+  assert(tz.timezone === 'Europe/Kyiv' && tz.app_poll_seconds === 30, 'нічого не збережено: ' + JSON.stringify(tz));
+  await setVal('[data-form=params] [name=timezone]', 'Europe/Kyiv');
   await submit('[data-form=params]');
   await waitFor(`document.getElementById('a-flash').textContent.indexOf('Параметри збережено')>=0`, 'збережено');
   const b = await api({ action: 'getBoard', token: await tokenOf('ivan') });

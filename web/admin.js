@@ -374,13 +374,15 @@
 
   function paramsHtml() {
     var v = A.settings;
-    function num(name, label, step) {
-      return '<label class="field"><span class="field__label">' + label + '</span><input class="input input--sm" name="' + name + '" inputmode="decimal" value="' + esc(String(v[name]).replace('.', ',')) + '"' + (step ? ' data-step="' + step + '"' : '') + '></label>';
+    function num(name, label, min, max) {
+      return '<label class="field"><span class="field__label">' + label + ' <span class="amuted small">(' + min + '–' + max + ')</span></span>' +
+        '<input class="input input--sm" name="' + name + '" type="number" inputmode="numeric" step="1" min="' + min + '" max="' + max + '" value="' + esc(String(v[name])) + '"></label>';
     }
     return '<section class="card" id="a-sec-params"><h2 class="card__title">Параметри</h2><form data-form="params" novalidate><div class="agrid2">' +
-      num('long_stage_warn_hours', 'Попереджати про довгий етап, год') + num('session_hours', 'Вхід діє, днів') +
-      num('app_poll_seconds', 'Автооновлення застосунку, с') +
-      '<label class="field"><span class="field__label">Часовий пояс</span><input class="input input--sm" name="timezone" value="' + esc(v.timezone) + '" spellcheck="false"></label></div>' +
+      num('long_stage_warn_hours', 'Попереджати про довгий етап, год', 1, 24) + num('session_hours', 'Вхід діє, днів', 1, 90) +
+      num('app_poll_seconds', 'Автооновлення застосунку, с', 10, 300) +
+      '<label class="field"><span class="field__label">Часовий пояс <span class="amuted small">(назва IANA, напр. Europe/Kyiv)</span></span>' +
+      '<input class="input input--sm" name="timezone" value="' + esc(v.timezone) + '" spellcheck="false" autocapitalize="none"></label></div>' +
       '<div class="arow">' + toggle('data-act="param-writeback"', !!v.write_back_enabled, 'Ставити «Виконано» в журнал при завершенні') +
       '<span>Ставити «Виконано» в журнал при завершенні</span><span class="amuted small">(потрібне право редагування журналу для облікового запису скрипта)</span></div>' +
       '<p class="aerr" data-err hidden></p><div class="aactions"><button type="submit" class="btn btn--primary btn--sm">Зберегти</button></div></form></section>';
@@ -678,9 +680,9 @@
     }
     if (kind === 'params') {
       var values = {
-        long_stage_warn_hours: f.long_stage_warn_hours.value.replace(',', '.'),
-        session_hours: f.session_hours.value.replace(',', '.'),
-        app_poll_seconds: f.app_poll_seconds.value.replace(',', '.'),
+        long_stage_warn_hours: f.long_stage_warn_hours.value.trim(),
+        session_hours: f.session_hours.value.trim(),
+        app_poll_seconds: f.app_poll_seconds.value.trim(),
         timezone: f.timezone.value.trim(),
         write_back_enabled: f.querySelector('[data-act=param-writeback]').getAttribute('aria-checked') === 'true'
       };
