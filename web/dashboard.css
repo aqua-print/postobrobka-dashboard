@@ -185,9 +185,28 @@ button.orow[aria-expanded="true"] .c-chev svg { transform: rotate(90deg); }
 
 /* ---------- «Зараз у роботі» ---------- */
 .now { margin-bottom: 16px; }
-.now__sum { margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
-.now__sum b { font-variant-numeric: tabular-nums; }
-.now__late, .now__late b { color: var(--danger); font-weight: 600; }
+.now__late { color: var(--danger); font-weight: 600; }
+.now__h { margin: 0; font: inherit; }
+.now__head {
+  display: flex; align-items: center; gap: 24px; width: 100%; margin: -6px 0; padding: 6px 8px; border: 0; border-radius: var(--radius-btn);
+  background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.now__head:hover { background: color-mix(in srgb, var(--primary-soft) 45%, transparent); }
+.now__head:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.now__titles { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.now__figs { display: flex; align-items: flex-end; gap: 28px; flex: 0 1 auto; flex-wrap: wrap; }
+.now__fig { display: flex; flex-direction: column; }
+.now__num { font-size: 28px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.now__cap { margin-top: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.now__more-info { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 1px; }
+.now__split { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.now__badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--danger-soft); color: var(--danger);
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.now__chev { flex: 0 0 auto; width: 20px; height: 20px; color: var(--muted); transition: transform .15s; }
+.now__head[aria-expanded="false"] .now__chev { transform: rotate(-90deg); }
+.now__body { margin-top: 16px; }
 .now__error { margin: 4px 0; padding: 10px 12px; border-radius: var(--radius-btn); background: var(--danger-soft); color: var(--danger); font-size: 14px; }
 .now__more { margin-top: 12px; }
 .ntable { overflow-x: auto; }
@@ -207,6 +226,11 @@ button.orow[aria-expanded="true"] .c-chev svg { transform: rotate(90deg); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 640px) {
   /* Phone: rows become cards (as in «Люди») */
+  .now__head { flex-wrap: wrap; gap: 12px 16px; position: relative; padding-right: 36px; }
+  .now__titles { flex-basis: 100%; }
+  .now__figs { gap: 20px; }
+  .now__num { font-size: 22px; }
+  .now__chev { position: absolute; top: 8px; right: 8px; }
   .nrow { min-width: 0; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 12px 4px; }
   .nrow--head { display: none; }
   .nrow__num { grid-column: 1; }

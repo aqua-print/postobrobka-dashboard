@@ -147,14 +147,25 @@
       </section>
 
       <section id="now-card" class="card now" aria-labelledby="h-now" hidden>
-        <div class="orders__head">
-          <div>
-            <h2 id="h-now" class="card__title">Зараз у роботі</h2>
-            <p class="card__hint">Поточний стан — не залежить від обраного періоду</p>
-          </div>
-        </div>
+        <h2 class="now__h">
+          <button id="now-toggle" class="now__head" type="button" aria-expanded="true" aria-controls="now-body">
+            <span class="now__titles">
+              <span id="h-now" class="card__title">Зараз у роботі</span>
+              <span class="card__hint">Поточний стан — не залежить від обраного періоду</span>
+            </span>
+            <span class="now__figs">
+              <span class="now__fig"><span id="now-total" class="now__num">—</span><span class="now__cap">у роботі всього</span></span>
+              <span class="now__fig"><span id="now-new" class="now__num">—</span><span class="now__cap">ще не почато</span></span>
+              <span class="now__more-info">
+                <span id="now-split" class="now__split"></span>
+                <span id="now-late" class="now__badge" hidden></span>
+              </span>
+            </span>
+            <svg class="now__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </h2>
+        <div id="now-body" class="now__body">
         <p id="now-error" class="now__error" role="status" hidden>Не вдалося прочитати журнал</p>
-        <p id="now-sum" class="now__sum"></p>
         <div id="now-table" class="ntable" role="table" aria-label="Замовлення, прийняті в роботу">
           <div class="nrow nrow--head" role="row">
             <span role="columnheader">№</span>
@@ -166,6 +177,7 @@
           <div id="now-rows"></div>
         </div>
         <button id="now-more" class="ctl ctl--small now__more" type="button" hidden></button>
+        </div>
       </section>
 
       <div class="charts">

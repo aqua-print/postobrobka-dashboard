@@ -305,17 +305,31 @@
 
   // ---------- «Зараз у роботі»: current state, the same for every period ----------
   var NOW_FIRST = 10;
+  var NOW_OPEN_KEY = (window.STORAGE_PREFIX || 'postobrobka_dash') + '_now_open';
+  /** Collapsed / expanded is remembered in this browser; expanded by default. */
+  function nowOpen() { try { return localStorage.getItem(NOW_OPEN_KEY) !== '0'; } catch (e) { return true; } }
+  function paintNowOpen(open) {
+    $('now-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    $('now-body').hidden = !open;
+  }
+  function toggleNow() {
+    var open = $('now-toggle').getAttribute('aria-expanded') !== 'true';
+    try { localStorage.setItem(NOW_OPEN_KEY, open ? '1' : '0'); } catch (e) { /* private mode: only for this page */ }
+    paintNowOpen(open);
+  }
   function renderNow(d) {
     var c = d.current;
     $('now-card').hidden = !c; // an older server without the block
     if (!c) return;
     $('now-error').hidden = !c.error;
-    $('now-sum').hidden = $('now-table').hidden = !!c.error;
+    $('now-table').hidden = !!c.error;
     $('now-more').hidden = true;
+    $('now-total').textContent = c.error ? '—' : c.total;
+    $('now-new').textContent = c.error ? '—' : c.notStarted;
+    $('now-split').textContent = c.error ? '' : 'в роботі ' + c.inProgress + ' · на паузі ' + c.paused;
+    $('now-late').hidden = !!c.error || !c.overdue;
+    $('now-late').textContent = 'прострочено ' + (c.overdue || 0);
     if (c.error) return;
-    $('now-sum').innerHTML = '«Прийнято в роботу» в журналах (поточний і попередній місяць) — <b>' + c.total + '</b>; ' +
-      'з них не почато — <b>' + c.notStarted + '</b>, в роботі — <b>' + c.inProgress + '</b>, на паузі — <b>' + c.paused + '</b>; ' +
-      '<span class="' + (c.overdue ? 'now__late' : '') + '">прострочено — <b>' + c.overdue + '</b></span>';
     if (!c.items.length) {
       $('now-rows').innerHTML = '<p class="empty">Зараз немає замовлень, прийнятих у роботу.</p>';
       return;
@@ -560,6 +574,8 @@
       });
     });
     $('orders').addEventListener('click', onOrderClick);
+    paintNowOpen(nowOpen());
+    $('now-toggle').addEventListener('click', toggleNow);
     $('now-more').addEventListener('click', function () { S.nowAll = !S.nowAll; if (S.stats) renderNow(S.stats); });
     $('pass-form').addEventListener('submit', onPassSubmit);
     $('logo-home').addEventListener('click', goHome);

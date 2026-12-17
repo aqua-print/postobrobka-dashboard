@@ -132,10 +132,16 @@ await step('«Зараз у роботі»: під картками, числа 
   const w = await (await fetch(BASE + '/api', { method: 'POST', body: JSON.stringify({ action: 'login', login: 'ivan', password: 'dev-pass-123', with_board: false }) })).json();
   const board = await (await fetch(BASE + '/api', { method: 'POST', body: JSON.stringify({ action: 'getBoard', token: w.data.token, refresh: false }) })).json();
   assert(c.notStarted === board.data.available.length, 'не почато ' + c.notStarted + ' ≠ «Доступні» ' + board.data.available.length);
-  const sum = await text('#now-sum');
-  const want = `«Прийнято в роботу» в журналах (поточний і попередній місяць) — ${c.total}; з них не почато — ${c.notStarted}, в роботі — ${c.inProgress}, на паузі — ${c.paused}; прострочено — ${c.overdue}`;
-  assert(sum === want, 'рядок підсумку: ' + sum);
-  assert((await ev(`!!document.querySelector('#now-sum .now__late')`)) === (c.overdue > 0), 'прострочено червоним лише якщо > 0');
+  // Header: two big figures with captions, small split, red badge only when overdue > 0; no old sentence.
+  assert(!(await ev(`!!document.getElementById('now-sum')`)), 'старого рядка-речення немає');
+  assert((await text('#now-total')) === String(c.total) && (await text('#now-new')) === String(c.notStarted), 'великі цифри');
+  assert((await text('#now-split')) === `в роботі ${c.inProgress} · на паузі ${c.paused}`, 'дрібно: ' + await text('#now-split'));
+  assert((await ev(`!document.getElementById('now-late').hidden`)) === (c.overdue > 0), 'бейдж лише якщо прострочено > 0');
+  if (c.overdue) assert((await text('#now-late')) === 'прострочено ' + c.overdue, 'бейдж: ' + await text('#now-late'));
+  const fig = await ev(`(function(){var a=getComputedStyle(document.getElementById('now-total')), k=getComputedStyle(document.getElementById('k-today'));
+    return {size:a.fontSize, kpi:k.fontSize, weight:Number(a.fontWeight)};})()`);
+  assert(fig.size === fig.kpi && fig.weight >= 700, 'цифри як у картках, жирні: ' + JSON.stringify(fig));
+  assert((await ev(`[].map.call(document.querySelectorAll('.now__cap'), function(e){return e.textContent}).join()`)) === 'у роботі всього,ще не почато', 'підписи');
   const rows = () => ev(`[].map.call(document.querySelectorAll('#now-rows .nrow'), function(r){return {num:r.querySelector('.nrow__num').textContent, late:r.querySelector('.nrow__due').classList.contains('now__late'), st:r.querySelector('.nrow__state').textContent}})`);
   let r = await rows();
   assert(r.length === Math.min(10, c.total), 'рядків ' + r.length + ' з ' + c.total);
@@ -169,7 +175,7 @@ await step('«Зараз у роботі»: понад 10 — перші 10 і �
     await waitFor(idle, 'інший період');
     await click('#next');
     await waitFor(`${idle} && document.querySelectorAll('#now-rows .nrow').length === 10`, 'перші 10');
-    const total = Number((await text('#now-sum')).match(/— (\d+);/)[1]);
+    const total = Number(await text('#now-total'));
     assert(total >= 19, 'разом ' + total);
     assert((await text('#now-more')) === `Показати всі (${total})`, 'кнопка: ' + await text('#now-more'));
     await click('#now-more');
@@ -190,6 +196,37 @@ await step('«Зараз у роботі»: понад 10 — перші 10 і �
   await waitFor(idle, 'інший період');
   await click('#next');
   await waitFor(`${idle} && document.getElementById('now-more').hidden`, 'знову без зайвих');
+});
+
+await step('«Зараз у роботі»: шапка — кнопка, згортає/розгортає, з клавіатури, запам\'ятовується', async () => {
+  const state = () => ev(`({exp: document.getElementById('now-toggle').getAttribute('aria-expanded'), body: document.getElementById('now-body').hidden,
+    figs: document.getElementById('now-total').offsetHeight > 0 && document.getElementById('now-new').offsetHeight > 0,
+    tag: document.getElementById('now-toggle').tagName})`);
+  let s = await state();
+  assert(s.tag === 'BUTTON' && s.exp === 'true' && !s.body, 'за замовчуванням розгорнуто: ' + JSON.stringify(s));
+  await click('#now-toggle');
+  s = await state();
+  assert(s.exp === 'false' && s.body && s.figs, 'згорнуто, цифри видно: ' + JSON.stringify(s));
+  await shot('07-now-collapsed', 1440, 700);
+  await goto('');
+  await waitFor(`!document.getElementById('now-card').hidden && ${idle}`, 'знову відкрито');
+  s = await state();
+  assert(s.exp === 'false' && s.body, 'після перезавантаження лишилось згорнутим');
+  // Keyboard: Tab focus, Enter and Space
+  await ev(`document.getElementById('now-toggle').focus(); true`);
+  await browserPage.page.keyboard.press('Enter');
+  s = await state();
+  assert(s.exp === 'true' && !s.body, 'Enter розгортає: ' + JSON.stringify(s));
+  await browserPage.page.keyboard.press(' ');
+  s = await state();
+  assert(s.exp === 'false', 'Пробіл згортає');
+  await browserPage.page.keyboard.press(' ');
+  assert((await state()).exp === 'true', 'Пробіл розгортає');
+  assert(await ev(`localStorage.getItem('postobrobka_dash_now_open') === '1'`), 'запам\'ятовано');
+  // A broken localStorage must not break the page
+  await ev(`(function(){var s=Storage.prototype.setItem; Storage.prototype.setItem=function(){throw new Error('quota')}; try{document.getElementById('now-toggle').click()}finally{Storage.prototype.setItem=s} return true})()`);
+  assert((await state()).exp === 'false', 'без localStorage теж згортає');
+  await click('#now-toggle');
 });
 
 await step('рядок таблиці: розгортання з етапами і паузою посеред етапу, один відкритий, повторний клік згортає', async () => {
