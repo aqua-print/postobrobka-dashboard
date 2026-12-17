@@ -171,6 +171,7 @@ await step('період: місяць ← → (майбутнього нема�
   await waitFor(idle, 'листопад');
   assert((await text('#k-period')) === '0' && (await text('#k-period-label')) === 'Завершено за листопад', 'листопад порожній');
   assert((await text('#orders')).includes('завершених замовлень немає'), 'порожня таблиця');
+  assert((await text('#days')) === 'Ще немає завершених замовлень за цей період' && !(await ev(`document.querySelectorAll('.bar').length`)), 'графік без ряду нулів: ' + await text('#days'));
   await click('#next');
   await waitFor(idle + ` && document.getElementById('period-label').textContent==='Грудень 2026'`, 'грудень');
 
@@ -270,6 +271,14 @@ await step('телефон 390 px: без прокрутки сторінки в
   await sleep(300);
   assert(await ev(`document.documentElement.scrollWidth <= 390`), 'ширина ' + await ev('document.documentElement.scrollWidth'));
   assert(await ev(`document.querySelector('.otable').scrollWidth > document.querySelector('.otable').clientWidth`), 'таблиця гортається');
+  await sleep(400);
+  // Chart opens scrolled to the latest days; no date label is cut by the edge (scrolled to either end).
+  // The left edge (where the eye starts reading) must not cut a date label.
+  const cut = () => ev(`(function(){var w=document.querySelector('.bars-wrap').getBoundingClientRect(); return [].filter.call(document.querySelectorAll('.bar__d'), function(d){var r=d.getBoundingClientRect(); return r.right>w.left && r.left<w.left-0.5}).map(function(d){return d.textContent}).join()})()`);
+  assert(await ev(`(function(){var w=document.querySelector('.bars-wrap'); return w.scrollWidth<=w.clientWidth || w.scrollLeft>0})()`), 'графік прокручено до останніх днів');
+  assert(!(await cut()), 'обрізані підписи (кінець): ' + await cut());
+  await ev(`document.querySelector('.bars-wrap').scrollLeft = 0; true`);
+  assert(!(await cut()), 'обрізані підписи (початок): ' + await cut());
   await shot('05-mobile', 390, 2200);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
 });

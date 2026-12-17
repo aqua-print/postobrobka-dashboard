@@ -273,6 +273,12 @@
     var sel = S.mode === 'day' ? d.period.to : '';
     var days = d.byDay.filter(function (x) { return !x.future && (x.done > 0 || !x.weekend || x.date === sel); });
     if (!days.length) { $('days').innerHTML = '<p class="empty">У цьому періоді ще немає днів.</p>'; return; }
+    // Nothing finished in the period at all — a message instead of a row of zeros.
+    var periodDays = days.filter(function (x) { return x.date >= d.period.from && x.date <= d.period.to; });
+    if (!periodDays.some(function (x) { return x.done > 0; }) && !days.some(function (x) { return x.done > 0; })) {
+      $('days').innerHTML = '<p class="empty bars__empty">Ще немає завершених замовлень за цей період</p>';
+      return;
+    }
     var max = Math.max.apply(null, days.map(function (x) { return x.done; }).concat([1]));
     $('days').innerHTML = days.map(function (x) {
       var cls = 'bar' + (x.done ? '' : ' bar--zero') + (sel && x.date !== sel ? ' bar--dim' : '') + (x.date === sel ? ' bar--sel' : '');
@@ -282,10 +288,37 @@
         '<span class="bar__col" style="height:' + h + '%"></span>' +
         '<span class="bar__d">' + ddmm(x.date) + '</span></div>';
     }).join('');
-    // Narrow screens: the chart scrolls sideways — show the latest days first.
-    var wrap = $('days').parentNode;
-    wrap.scrollLeft = wrap.scrollWidth;
+    alignDays();
   }
+
+  /**
+   * Narrow screens: the chart scrolls sideways and opens at the latest days. The left edge must not cut
+   * a bar (and its date) in half: extra space after the last bar lets the first visible bar start at the edge.
+   */
+  function alignDays() {
+    var el = $('days'), wrap = el.parentNode, PAD = 10, GAP = 6;
+    el.style.paddingRight = '';
+    wrap.scrollLeft = wrap.scrollWidth;
+    if (wrap.scrollWidth <= wrap.clientWidth) return;
+    var edge = wrap.getBoundingClientRect().left;
+    var bars = el.querySelectorAll('.bar');
+    for (var i = 0; i < bars.length; i++) {
+      var r = bars[i].getBoundingClientRect();
+      if (r.right <= edge) continue;
+      if (r.left < edge - 0.5 && bars[i + 1]) {
+        var shift = bars[i + 1].getBoundingClientRect().left - (edge + GAP); // next bar starts just after the edge
+        el.style.paddingRight = (PAD + Math.ceil(shift)) + 'px';
+        wrap.scrollLeft = wrap.scrollWidth;
+      }
+      break;
+    }
+  }
+
+  var resizeTimer = 0;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { if ($('days').querySelector('.bar')) alignDays(); }, 150);
+  });
 
   function renderStages(d) {
     if (!d.byStage.length) { $('stages').innerHTML = '<p class="empty">Закритих етапів за цей період немає.</p>'; return; }
